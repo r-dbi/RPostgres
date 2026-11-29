@@ -6,6 +6,7 @@
 ^clion-test\.R$
 ^cran-comments\.md$
 ^src/.*\.d$
+^src/vendor/nanoarrow/.*\.o$
 ^src/.*\.gch$
 ^appveyor\.yml$
 ^tic\.R$
@@ -32,3 +33,4 @@
 ^air\.toml$
 ^\.clang-format$
 ^\.ccache$
+^\.covrignore$

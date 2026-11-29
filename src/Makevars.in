@@ -1,11 +1,15 @@
-PKG_CPPFLAGS=@cflags@ -Ivendor -DRCPP_DEFAULT_INCLUDE_CALL=false -DRCPP_USING_UTF8_ERROR_STRING -DBOOST_NO_AUTO_PTR
+PKG_CPPFLAGS=@cflags@ -Ivendor -DRCPP_DEFAULT_INCLUDE_CALL=false -DRCPP_USING_UTF8_ERROR_STRING -DBOOST_NO_AUTO_PTR -DNANOARROW_DLL=
 
 PKG_CFLAGS=$(C_VISIBILITY)
 PKG_CXXFLAGS=$(CXX_VISIBILITY)
 
-PKG_LIBS=@libs@
+PKG_LIBS=vendor/nanoarrow/nanoarrow.o @libs@
 
 all: cleanup
 
 cleanup: $(SHLIB)
 	@rm -Rf ../.deps
+
+$(SHLIB): vendor/nanoarrow/nanoarrow.o
+
+vendor/nanoarrow/nanoarrow.o: vendor/nanoarrow/nanoarrow.h
