@@ -130,6 +130,21 @@ because benchmarks revealed that this was considerably slower than using a singl
 Pass an identifier created with \code{\link[=Id]{Id()}} as the \code{name} argument
 to specify the schema or catalog, e.g.
 \code{name = Id(catalog = "my_catalog", schema = "my_schema", table = "my_table")} .
+To list the tables in one schema, call \code{\link[DBI:dbListObjects]{dbListObjects()}} with \code{prefix = Id(schema = "my_schema")},
+and check for one table with \code{dbExistsTable(conn, Id(schema = "my_schema", table = "my_table"))}.
+
+\code{\link[DBI:dbListTables]{dbListTables()}} lists the tables in all schemas on the search path (except \code{pg_catalog}), including temporary tables,
+and unqualified table names are looked up there.
+To change the search path of a connection,
+pass the libpq parameter \code{options} to \code{\link[DBI:dbConnect]{dbConnect()}}, e.g. \code{options = "-c search_path=my_schema,public"}.
+This replaces the default search path, so list \code{public} too to keep seeing the tables there.
+A schema that does not exist is skipped silently.
+A schema name that needs quoting goes in double quotes,
+as \code{\link[DBI:dbQuoteIdentifier]{dbQuoteIdentifier()}} returns it, with any space escaped by a backslash.
+Servers that reject the libpq \code{options} parameter (for example some connection poolers)
+need \code{dbExecute(conn, "SET search_path TO my_schema, public")} on the open connection instead.
+The examples below show both ways to list the tables in a schema.
+
 To specify the tablespace, use
 \code{dbExecute(conn, "SET default_tablespace TO my_tablespace")}
 before creating the table.
@@ -149,6 +164,27 @@ dbExistsTable(con, "mtcars")
 # A zero row data frame just creates a table definition.
 dbWriteTable(con, "mtcars2", mtcars[0, ], temporary = TRUE)
 dbReadTable(con, "mtcars2")
+
+# A schema with a unique name, removed at the end
+schema <- basename(tempfile("rpostgres_example_"))
+dbExecute(con, paste0("CREATE SCHEMA ", dbQuoteIdentifier(con, schema)))
+table <- Id(schema = schema, table = "iris")
+dbWriteTable(con, table, iris[1:3, ])
+
+# List the tables in the schema, or check for one
+dbListObjects(con, Id(schema = schema))
+dbExistsTable(con, table)
+
+# Put the schema on the search path, keeping public
+con2 <- dbConnect(
+  RPostgres::Postgres(),
+  options = paste0("-c search_path=", dbQuoteIdentifier(con, schema), ",public")
+)
+dbListTables(con2)
+dbDisconnect(con2)
+
+dbRemoveTable(con, table)
+dbExecute(con, paste0("DROP SCHEMA ", dbQuoteIdentifier(con, schema)))
 
 dbDisconnect(con)
 \dontshow{\}) # examplesIf}

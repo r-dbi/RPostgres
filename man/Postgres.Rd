@@ -80,6 +80,14 @@ Manually disconnecting a connection is not necessary with \pkg{RPostgres},
 but still recommended;
 if you delete the object containing the connection, it will be automatically disconnected during the next GC with a warning.
 }
+\section{Schemas}{
+
+To use the tables in a schema other than \code{public} without naming the schema,
+put it on the search path with the libpq parameter \code{options},
+e.g. \code{options = "-c search_path=my_schema,public"}.
+See the "Schemas, catalogs, tablespaces" section in \link{postgres-tables} for details and an example.
+}
+
 \examples{
 \dontshow{if (postgresHasDefault()) withAutoprint(\{ # examplesIf}
 library(DBI)

@@ -44,6 +44,12 @@
 #'   set to [Sys.timezone()] or `""`.
 #'   This setting does not change the time values returned, only their display.
 #' @param conn Connection to disconnect.
+#' @section Schemas:
+#' To use the tables in a schema other than `public` without naming the schema,
+#' put it on the search path with the libpq parameter `options`,
+#' e.g. `options = "-c search_path=my_schema,public"`.
+#' See the "Schemas, catalogs, tablespaces" section in [postgres-tables] for details and an example.
+#'
 #' @rdname Postgres
 #' @examplesIf postgresHasDefault()
 #' library(DBI)
