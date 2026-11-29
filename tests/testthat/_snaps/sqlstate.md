@@ -15,3 +15,19 @@
       Error in `dbSendQuery()`:
       ! Failed to fetch row : ERROR:  boom
 
+---
+
+    Code
+      dbAppendTable(con, "t579_snap", data.frame(id = 1L))
+    Condition
+      Error in `dbAppendTable()`:
+      ! COPY returned error : ERROR:  duplicate key value violates unique constraint "t579_snap_pkey"
+
+---
+
+    Code
+      dbFetch(res)
+    Condition
+      Error in `dbFetch()`:
+      ! Failed to fetch row : ERROR:  division by zero
+

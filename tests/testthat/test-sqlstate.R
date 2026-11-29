@@ -68,7 +68,8 @@ test_that("error message remains backward compatible", {
     dbGetQuery(con, "SELECT * FROM no_such_table_579"),
     error = function(e) e
   )
-  expect_match(conditionMessage(cnd), "does not exist")
+  # The server's part of the message depends on its `lc_messages` setting.
+  expect_match(conditionMessage(cnd), "^Failed to prepare query : ")
 })
 
 test_that("server errors are rlang errors with the calling context", {
@@ -85,10 +86,103 @@ test_that("server errors are rlang errors with the calling context", {
   expect_false(is.null(conditionCall(cnd)))
 })
 
-test_that("server errors are formatted nicely", {
-  local_edition(3)
+test_that("COPY errors carry the SQLSTATE and the DBI call", {
   con <- postgresDefault()
   on.exit(dbDisconnect(con))
+
+  dbExecute(con, "CREATE TEMP TABLE t579_copy (id int PRIMARY KEY)")
+  dbAppendTable(con, "t579_copy", data.frame(id = 1L), copy = TRUE)
+
+  # Error from the server once the data has been sent
+  cnd <- tryCatch(
+    dbAppendTable(con, "t579_copy", data.frame(id = 1L), copy = TRUE),
+    error = function(e) e
+  )
+  expect_s3_class(cnd, "RPostgres_error_23505")
+  expect_identical(cnd$constraint, "t579_copy_pkey")
+  expect_identical(conditionCall(cnd)[[1L]], quote(dbAppendTable))
+
+  # Error from the server when the COPY starts
+  cnd <- tryCatch(
+    dbAppendTable(
+      con,
+      "t579_copy",
+      data.frame(no_such_column = 1L),
+      copy = TRUE
+    ),
+    error = function(e) e
+  )
+  expect_s3_class(cnd, "RPostgres_error_42703")
+
+  cnd <- tryCatch(
+    dbWriteTable(con, "t579_copy", data.frame(id = 1L), append = TRUE),
+    error = function(e) e
+  )
+  expect_s3_class(cnd, "RPostgres_error_23505")
+  expect_identical(conditionCall(cnd)[[1L]], quote(dbWriteTable))
+})
+
+test_that("errors at bind and fetch time name dbBind() and dbFetch()", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+
+  res <- dbSendQuery(con, "SELECT 1 / $1::int AS x")
+  cnd <- tryCatch(dbBind(res, list(0L)), error = function(e) e)
+  dbClearResult(res)
+  expect_s3_class(cnd, "RPostgres_error_22012")
+  expect_identical(conditionCall(cnd)[[1L]], quote(dbBind))
+
+  res <- dbSendQuery(con, "SELECT 1 / (3 - generate_series(1, 5)) AS x")
+  cnd <- tryCatch(dbFetch(res), error = function(e) e)
+  dbClearResult(res)
+  expect_s3_class(cnd, "RPostgres_error_22012")
+  expect_identical(conditionCall(cnd)[[1L]], quote(dbFetch))
+})
+
+test_that("errors detected by libpq carry the class but no SQLSTATE", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+  victim <- postgresDefault()
+  on.exit(try(dbDisconnect(victim), silent = TRUE), add = TRUE)
+
+  pid <- dbGetQuery(victim, "SELECT pg_backend_pid() AS pid")$pid
+  dbGetQuery(con, "SELECT pg_terminate_backend($1)", params = list(pid))
+
+  cnd <- tryCatch(dbGetQuery(victim, "SELECT 1"), error = function(e) e)
+  expect_s3_class(cnd, "RPostgres_error")
+  expect_null(cnd$sqlstate)
+  expect_identical(
+    grep("^RPostgres_error_", class(cnd), value = TRUE),
+    character()
+  )
+})
+
+test_that("existing handlers for plain errors still catch server errors", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+
+  expect_error(
+    dbGetQuery(con, "SELECT * FROM no_such_table_579"),
+    class = "error"
+  )
+  handled <- tryCatch(
+    dbGetQuery(con, "SELECT * FROM no_such_table_579"),
+    error = function(e) "caught"
+  )
+  expect_identical(handled, "caught")
+  res <- try(dbGetQuery(con, "SELECT * FROM no_such_table_579"), silent = TRUE)
+  expect_s3_class(res, "try-error")
+})
+
+test_that("server errors are formatted nicely", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+
+  # Server messages follow `lc_messages`, which only a privileged role may set.
+  tryCatch(
+    dbExecute(con, "SET lc_messages TO 'C'"),
+    RPostgres_error = function(e) skip("Cannot set lc_messages")
+  )
 
   # Drop the server-dependent CONTEXT / LINE / position lines so the snapshot is
   # stable across PostgreSQL versions.
@@ -111,4 +205,16 @@ test_that("server errors are formatted nicely", {
       "DO $$ BEGIN RAISE EXCEPTION 'boom' USING ERRCODE = 'FS002'; END $$;"
     )
   )
+
+  dbExecute(con, "CREATE TEMP TABLE t579_snap (id int PRIMARY KEY)")
+  dbAppendTable(con, "t579_snap", data.frame(id = 1L))
+  expect_snapshot(
+    error = TRUE,
+    transform = scrub,
+    dbAppendTable(con, "t579_snap", data.frame(id = 1L))
+  )
+
+  res <- dbSendQuery(con, "SELECT 1 / (3 - generate_series(1, 5)) AS x")
+  expect_snapshot(error = TRUE, transform = scrub, dbFetch(res))
+  dbClearResult(res)
 })
