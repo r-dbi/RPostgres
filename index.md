@@ -54,7 +54,8 @@ It is explicitly not trying to:
 - reproduce the full driver/connection/result generality the original DBI design imagined:
   a driver has no real state and a PostgreSQL connection can only have one result set,
   so the driver class is an empty class used only for method dispatch,
-  and a new query on a connection cancels any result set still open on it
+  and a new query on a connection invalidates any result set still open on it,
+  cancelling its query if unfinished
 - offer the whole specification on Redshift, where BLOBs are not supported
 
 ## Installation
