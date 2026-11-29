@@ -105,8 +105,9 @@ How it works on `main` today:
 2. `fetch_into()` drains libpq until `remaining()` returns 0
    or the last execution of the last parameter group is done,
    passing every row-bearing `PGresult` to `sink.append()`.
-3. The sink copies the cell bytes of each `PGresult`, in the format the result was requested in (text or binary, #667),
-   into one **chunk**, an owner object created for this `dbFetch()` call.
+3. The sink copies the cells of each `PGresult` into one **chunk**, an owner object created for this `dbFetch()` call:
+   variable-width cells as the bytes libpq delivered (text or binary, #667),
+   fixed-width cells densely, as received in binary results and decoded once in text results (open question 14).
 4. When the drain stops, the chunk is frozen; it is never appended to again.
    Per-column summaries (NA-producing cells, decoder failures, `int8` range checks, see below)
    are computed while copying and stored at freeze.
@@ -172,35 +173,47 @@ What #638 specifies, and what the ALTREP sink relies on:
   Chunked rows mode (phase 7) amends the contract, see "Draining libpq"; #638 records this as a `TODO` in the header.
 - The binary transport effort (#667) extends `begin()` in its phase 2, on top of #638, to
   `begin(names, oids, fmods, formats, types)`, with one result format per column from `_cache` (see "Text versus binary format").
-  The ALTREP sink overrides that signature and resolves one decoder per column there.
+  #667's phase 2 updates the signatures of the sinks that exist then; each sink learns to handle binary results in its own effort.
+  - ALTREP phase 2 overrides whichever `begin()` is on `main` when it lands and handles text results only.
+  - ALTREP phase 2b, after #667's phase 2, overrides the five-argument `begin()` and adds binary results (see "Implementation plan").
+  - The Arrow sink likewise learns binary results in the Arrow effort, not in #667.
+  - Every sink resolves one decoder per column in `begin()`.
 
 ### Chunk layout
 
-The chunk holds, for each column, the values exactly as libpq delivered them, in text or binary format,
-plus the metadata needed to interpret them, including the format of each column.
-There are two layouts per column, agreed with #667:
+The chunk holds, for each column, the captured values plus the metadata needed to interpret them,
+including the format of each column.
+All bulk memory is owned by R objects, so that R's garbage collector sees it (see open question 7).
+There are two layouts per column, the first agreed with #667:
 
-- **Dense**, for fixed-width types in binary format:
-  `bool` (1 byte), `int2` (2), `int4`, `oid`, `date` (4), `int8`, `float8`, `time`, `timestamp`, `timestamptz` (8),
-  `float4` (4), `timetz` (12), and `uuid` (16).
-  Values are stored at their native width, in network byte order as received, with a null bitmap and no offsets and no NUL.
-  A SQL `NULL` cell occupies its slot with zero bytes and is flagged in the bitmap.
-  `Elt` and `Get_region` are a load plus a byte swap (plus the conversion to the R type, for example epoch shifts for dates),
-  and `Dataptr` fills `data2` one block at a time.
-- **Offsets**, for every variable-width type and for every column of a text-format result, as described next.
+- **Dense**, for fixed-width types:
+  `bool` (1 byte), `int2` (2), `int4`, `oid`, `date`, `float4` (4), `int8`, `float8`, `time`, `timestamp`, `timestamptz` (8),
+  `timetz` (12), and `uuid` (16).
+  - In binary results, values are stored at their native width, in network byte order as received,
+    with a null bitmap and no offsets and no NUL.
+    `append()` checks that `PQgetlength()` equals the native width and fails the fetch with an error naming the column otherwise.
+    `Elt` and `Get_region` are a load plus a byte swap (plus the conversion to the R type, for example epoch shifts for dates).
+  - In text results, the fixed-width types that have an R numeric storage (all of the above except `timetz` and `uuid`,
+    plus `numeric` and, in the legacy mapping, `money`) are decoded once in `append()` into their native value
+    (`int32`, `int64`, or `double`, in host byte order), and stored densely the same way (open question 14).
+    `Elt` and `Get_region` are then a load.
+    `numeric` keeps its captured bytes in the offsets layout as well, so that `pq_text()` stays exact.
+  - A SQL `NULL` cell occupies its slot with zero bytes and is flagged in the bitmap.
+  - `Dataptr` fills `data2` one block at a time.
+- **Offsets**, for every variable-width type, for `timetz` and `uuid` in text results, and for unknown types,
+  as described next.
   Binary `bytea` is stored as raw bytes and needs no unescaping.
 
-Both layouts use the same chained, geometrically growing blocks.
-The offsets layout:
-All bulk memory is owned by R objects, so that R's garbage collector sees it (see open question 7).
+Both layouts use the same chained, geometrically growing blocks:
 
 - The chunk is an R list, the **owner**, with one element per column and one element for metadata.
 - Per column:
-  - data blocks: a chain of `RAWSXP` vectors, filled sequentially and never copied (dense columns use the same chain);
+  - data blocks (both layouts): a chain of `RAWSXP` vectors, filled sequentially and never copied;
     block sizes grow geometrically, from 4 KiB doubling up to 256 KiB;
     when the next cell does not fit, the block is closed and a new one is started;
     a cell larger than a quarter of the current block size gets a block of its own, so no cell spans two blocks;
-  - an index: `n + 1` 64-bit offsets for `n` rows, where offset `i` is the start of cell `i` and offset `n` the end of the last cell;
+  - an index (offsets layout only): `n + 1` 64-bit offsets for `n` rows,
+    where offset `i` is the start of cell `i` and offset `n` the end of the last cell;
     offsets count the virtual concatenation of the **used** bytes of all data blocks, so the unused tail of a closed block is not counted,
     and they are monotonically non-decreasing;
     the offsets live in a chain of `RAWSXP` index blocks, from 256 entries doubling up to 64 Ki entries,
@@ -210,7 +223,7 @@ All bulk memory is owned by R objects, so that R's garbage collector sees it (se
   - a null bitmap (one bit per row) and the null count;
   - a small array of block start offsets (start rows, for dense columns), so that row `i` maps to its block by binary search,
     and sequential access (`Get_region`) walks blocks without searching.
-- Each variable-width cell is copied with a trailing NUL, in either format, so text cells can be handed to C functions directly;
+- Each offsets-layout cell is copied with a trailing NUL, in either format, so text cells can be handed to C functions directly;
   the decoders of #667 take an explicit length and do not rely on it, which matters for binary cells that contain NUL bytes.
   The length of a cell is the difference of two consecutive offsets minus one.
   A SQL `NULL` cell stores an empty value (a single NUL byte) and is flagged in the null bitmap,
@@ -219,7 +232,7 @@ All bulk memory is owned by R objects, so that R's garbage collector sees it (se
   the resolved type descriptors, the row count, and the per-column summaries.
 - The chunk does not reference `PGconn`, `DbConnection`, or `PqResultImpl`.
 
-The chunk **copies** cell bytes and does not keep `PGresult`s (see open question 8).
+The chunk **copies** cells and does not keep `PGresult`s (see open question 8).
 In single-row mode, keeping one `PGresult` per row is not viable:
 we expect every `PGresult` to allocate at least one memory block of about 2 KB (libpq's result block size),
 so a million retained rows would cost gigabytes before a single value is used.
@@ -270,14 +283,24 @@ This design follows the points agreed with it:
   so a result with such a column stays text by this fallback.
   Their captured bytes are therefore their **text output**, for example hex-encoded EWKB for `geometry`.
 - `money` stays text even where binary is used (#667, open question 3 there), so a result with a `money` column is text.
-- In the new mapping, eligibility is checked against the decoder for the v2 target type.
-  Where #667 has no binary decoder producing the v2 value, the result stays text:
-  for example `timetz`, which becomes `pq_timetz` over character in v2, needs a binary-to-text formatter first.
-  `int8` as double or character and `oid` as double need binary decoders for these targets; they are straightforward.
+- Eligibility follows the agreed rule, "binary if every OID has a binary decoder", independently of `type_mapping`;
+  #667's `_cache` code does not know the mapping.
+  The v2 targets are produced from the decoded values in the ALTREP code:
+  - `int8` is decoded to `int64` in either format and converted to double, integer, or `integer64` from there (phase 2),
+    or formatted as character (phase 3);
+  - `oid` is decoded as unsigned and converted to double (phase 6);
+  - `timetz`, which becomes `pq_timetz` over character in v2, is formatted from binary by a small formatter in RPostgres
+    (time plus offset, like the server's `timetz_out()`), added in phase 6 with `pq_timetz`;
+  - `uuid` uses #667's formatter.
 - `PQfformat()` of the first result confirms the format per column.
-  Should an execution return a different type than the description (the case of #526),
-  a binary column without a matching decoder is captured as is and treated as unknown, with its bytes available through `pq_raw()`.
-- In v2, `pq_raw()` exposes the bytes exactly as captured, and the chunk records the format, so callers can tell text from binary.
+  From phase 5 on, an execution can return a different type than the description (the case of #526).
+  A binary column whose execution type has no binary decoder is then handled by mapping:
+  - v2: it is stored as an unknown type, as a blob of the captured bytes with `pq_format = "binary"`, never as character,
+    because binary bytes need not be valid text for `Rf_mkCharLenCE()`;
+  - legacy: `dbFetch()` fails with the error `main` gives for this case, "Multiple queries must use the same column types".
+  Before phase 5 the prepare-time types are enforced, and such a mismatch fails as it does today.
+- In v2, `pq_raw()` exposes the bytes as captured, and the chunk records the format, so callers can tell text from binary
+  (see "The S3 class for exciting types").
 
 #667's benchmark (https://github.com/r-dbi/RPostgres/pull/667#issuecomment-7259039998) measured on the legacy path,
 with PostgreSQL and libpq 16.15:
@@ -358,15 +381,18 @@ Methods per class:
 
 - `pq_altrep_integer`, `pq_altrep_real`, `pq_altrep_logical`:
   - `Length`: the chunk's row count.
-  - `Elt(x, i)`: read `data2` if materialized, otherwise decode cell `i` from the chunk with the column's decoder; never allocates.
+  - `Elt(x, i)`: read `data2` if materialized, otherwise load cell `i` from the dense block
+    (for binary results with a byte swap and the conversion to the R type); never allocates.
   - `Get_region(x, i, n, buf)`: the same for a range, walking blocks sequentially; used by `sum()`, `print()`, and others.
   - `Dataptr(x, writeable)`: materialize, then return the pointer; sets `dirty` if `writeable`.
   - `Dataptr_or_null(x)`: the pointer if materialized, else `NULL`, so that R prefers `Elt` and `Get_region`.
   - `No_NA(x)`: true if the column has no NA-producing cells and the instance is not dirty.
     A cell is NA-producing if it is SQL `NULL`, its decoder reports NA or a parse failure,
-    or its decoded value equals the storage type's NA; this is computed while copying in `append()`, without an extra pass
-    (for dense binary columns a comparison of bit patterns, for text columns a decode whose value is discarded):
-    - double storage: `NaN` (R's `anyNA()` is true for `NaN`) for `float4`, `float8`, and `numeric`;
+    or its decoded value equals the storage type's NA.
+    This is computed in `append()` from the value that is decoded there anyway (text results, open question 14)
+    or from the binary value, without an extra pass:
+    - double storage: a value that is NaN (an `isnan()` test, not a bit-pattern comparison, since many bit patterns are NaN;
+      R's `anyNA()` is true for `NaN`) for `float4`, `float8`, and `numeric`;
     - integer storage: `NA_INTEGER`, which covers the `int4` value -2147483648 and,
       on the legacy path, `oid` values of 2^31 and above that wrap to it;
     - `bigint = "integer"`: values outside the 32-bit range and -2147483648, as `bit64::as.integer()` gives today;
@@ -393,7 +419,8 @@ Methods per class:
   - `Set_elt(x, i, v)`: fill all remaining elements first (materialization), then set the element and mark the instance dirty.
 - `pq_altrep_list` (R's `altlist` has no `Get_region`, `No_NA`, or `Is_sorted`):
   - `Length`, `Dataptr`, `Dataptr_or_null`, `Duplicate`, `Extract_subset`, `Inspect` as for strings.
-  - `Elt(x, i)`: like strings, with a raw vector created by `PQunescapeBytea()` (`bytea`) or by copying the cell bytes (unknown types).
+  - `Elt(x, i)`: like strings, with a raw vector created by `PQunescapeBytea()` for text `bytea`,
+    or by copying the cell bytes for binary `bytea` and for unknown types.
   - `Set_elt(x, i, v)`: like strings.
   - On R < 4.3.0, these columns are materialized eagerly at freeze time.
 - `Serialized_state` is not defined for any class (see "Serialization").
@@ -410,11 +437,14 @@ ALTREP methods are called by R at arbitrary points, from C code that does not ex
   All persistent state lives in R objects, so a `longjmp` cannot leak it.
 - ALTREP methods emit no warnings.
   A lazy warning would fire at an arbitrary time and turn into an error under `options(warn = 2)`.
-  Conditions that need a warning are detected while copying and reported by `dbFetch()`, **only with `type_mapping = "v2"`**:
-  - `bigint = "integer"`: values outside the 32-bit range;
-  - `int8` as double: values outside ±2^53, which lose precision.
-  The check only parses `int8` cells with at least 10 (integer) or 16 (double) characters, so it stays cheap.
-  With `type_mapping = "legacy"`, these values become `NA` or lose precision silently,
+  Conditions that need a warning are detected while copying and reported by `dbFetch()`, once per column and fetch:
+  - decoder failures, with **both mappings**: the legacy mapping reproduces today's warnings exactly,
+    such as the one #659 gives for unparseable `money`;
+  - **only with `type_mapping = "v2"`**: `bigint = "integer"` values outside the 32-bit range,
+    and `int8` values outside ±2^53 when converted to double, which lose precision.
+    `int8` cells are decoded to `int64` in either format (from text in `append()`, open question 14; from binary by a byte swap),
+    so the range check is a comparison of that `int64`.
+  With `type_mapping = "legacy"`, the `int8` values become `NA` or lose precision silently,
   as today, where `convert_bigint()` wraps the conversion in `suppressWarnings()`.
 - Thread safety: the numeric `Elt` and `Get_region` methods only read the chunk and do not allocate.
   The lazy string and list `Elt` methods allocate R objects and write `data2`, and they are **not thread-safe**.
@@ -435,16 +465,18 @@ The shared decoders are phase 1 of this plan, now owned by the binary transport 
 - Decoders never warn.
   The ALTREP sink counts NA and failure statuses while copying, and `dbFetch()` warns once per column and fetch,
   as #659 does for `money`.
-  This is why text columns are decoded once at copy time (value discarded) where a decoder can fail:
-  a lazy `Elt` must never discover a failure that `dbFetch()` did not report.
-  Dense binary columns cannot fail to decode, so they need no such pass.
+- With open question 14 answered as recommended, fixed-width text cells are decoded in `append()` and stored decoded,
+  so every fallible decode happens there once, and a lazy `Elt` never meets a failure that `dbFetch()` did not report.
+  Variable-width cells that are not decoded at copy (strings, blobs, unknown types) have no failing decoder.
+  Dense binary columns cannot fail to decode once the length check in `append()` has passed.
 - #667's phase 1 starts after #659 (`money`) and #660 (dates) merge and carries their text parsers.
 
 ### R storage per PostgreSQL type, with `type_mapping = "v2"`
 
 - `int2`, `int4` → integer.
 - `oid`, `xid`, `cid` (unsigned 32-bit) → double, which fixes the silent overflow of `oid` today.
-- `int8` → double by default, `integer64`, integer, or character if `bigint` was set explicitly (see "Interaction with `bigint`").
+- `int8` → double by default, `integer64`, integer, or character if `bigint` was set explicitly (see "Interaction with `bigint`");
+  the chunk always holds the `int64` value.
 - `float4`, `float8` → double, including `NaN`, `Infinity`, `-Infinity`.
 - `numeric` → double, as today (see open question 4).
 - `bool` → logical.
@@ -459,7 +491,7 @@ The shared decoders are phase 1 of this plan, now owned by the binary transport 
   `money`, `timetz`, `interval`, `uuid`, `json`, `jsonb`, `xml`, `inet`, `cidr`, `macaddr`, ranges, and arrays of built-in types.
 - User-defined types (enums, composites, arrays of them, extension types such as `geometry`) → `pq_vctr`;
   the storage follows open question 9.
-- `bytea` → `blob::blob`, with lazy unescaping per element.
+- `bytea` → `blob::blob`, created lazily per element: unescaped with `PQunescapeBytea()` for text results, copied for binary results.
 - `void` → `blob::blob` of `NULL` entries, as today.
 - Built-in OIDs that are in neither table (for example `tsvector`, `pg_lsn`) → unknown: `blob::blob` of the text bytes,
   with the `pq_vctr` classes.
@@ -496,23 +528,21 @@ Expected sizes per cell (estimates, to be confirmed by benchmarks):
 - Fixed cost per column: the first data block (4 KiB, or less if sized from a small `remaining()`),
   for the offsets layout also the first index block (256 entries, 2 KiB), the null bitmap, and a few R vector headers,
   so about 5 to 7 KiB per column for a tiny result, for example up to about 0.7 MB for a one-row fetch of 100 columns.
-- Dense binary layout: the native width plus one bit of null flag, with no offset and no terminator.
+- Dense layout, in either format: the native width plus one bit of null flag, with no offset and no terminator.
   - `int4`, `date`: 4 bytes per cell, the same as an R integer or less than a `Date` double;
   - `int8`, `float8`, `timestamptz`: 8 bytes, the same as the R double;
-  - `uuid`: 16 bytes, versus a pointer plus a `CHARSXP` of the 36-character text.
-- Offsets layout (text results, variable-width types): 8 bytes of offset, the bytes plus a NUL terminator, one bit of null flag,
-  and up to a quarter block of slack per block.
-  - `int4`: typically 4 to 11 characters, so about 16 to 20 bytes per cell, versus 4 bytes as an R integer.
-  - `float8`: up to about 25 characters (shortest round-trip output), so about 20 to 35 bytes, versus 8 bytes.
+  - `uuid` (binary results): 16 bytes, versus a pointer plus a `CHARSXP` of the 36-character text.
+- Offsets layout (variable-width types, and `uuid` and `timetz` in text results): 8 bytes of offset, the bytes plus a NUL terminator,
+  one bit of null flag, and up to a quarter block of slack per block.
   - `text`: the string plus 9 bytes, versus a pointer plus a `CHARSXP` (shared for repeated values).
+  - `numeric`: its 8-byte dense double plus the captured bytes in this layout, about 20 to 30 bytes per cell for typical values.
 - Peak memory for a column of `n` `int4` values:
   - today, finite `n`: one R vector, 4 bytes per cell;
   - today, `n = -1`: chained blocks plus the final copy, up to about 12 bytes per cell;
-  - ALTREP, binary result: about 4 bytes per cell before materialization and 8 after, until the chunk is collected;
-  - ALTREP, text result: about 16 to 20 bytes per cell before materialization and 20 to 24 after.
-- So with binary results the double storage costs about as much as today's `n = -1` path for fixed-width columns;
-  with text results, fully used numeric columns take more memory than today.
-  Columns that are never used cost only their captured bytes in either format.
+  - ALTREP, either format: about 4 bytes per cell before materialization and 8 after, until the chunk is collected.
+- So the double storage of fixed-width columns costs about as much as today's `n = -1` path,
+  and `numeric` costs more because it keeps its text.
+  Columns that are never used cost only their captured values.
 
 ### R-side post-processing
 
@@ -541,15 +571,26 @@ and `pq_unresolved` takes the place of `pq_<typname>` and `pq_<kind>` while the 
   - `pq_oid`: the type OID (double);
   - `pq_typname`: the resolved type name, or `NA` when unresolved;
   - `pq_typmod`: the `PQfmod()` value;
-  - `pq_elem`: for arrays, the OID and name of the element type.
+  - `pq_elem`: for arrays, the OID and name of the element type;
+  - `pq_format`: `"text"` or `"binary"`, the format the column was captured in.
 - Generics exported by RPostgres:
-  - `pq_text(x)`: the underlying text as a plain character vector, `NA` for SQL `NULL`.
-    It also works on any column that is still an RPostgres ALTREP vector, for example an `int8` column fetched as double,
-    and returns the exact text from the chunk; it fails with a clear message on a plain vector.
-  - `pq_text()` on a column captured in binary format returns the decoder's text form (for example a formatted `uuid`),
-    or fails for types without a binary-to-text formatter.
-  - `pq_raw(x)`: the underlying bytes exactly as captured, as a `blob::blob`, `NULL` entries for SQL `NULL`; same scope as `pq_text()`.
-    The format is recorded in the attribute `pq_format` (`"text"` or `"binary"`), so callers can interpret the bytes.
+  - `pq_text(x)`: the text form of the captured values as a plain character vector, `NA` for SQL `NULL`.
+    It also works on any column that is still an RPostgres ALTREP vector, for example an `int8` column fetched as double;
+    it fails with a clear message on a plain vector.
+    - Columns in the offsets layout captured as text return the captured bytes as text, unchanged.
+    - `numeric` returns its captured bytes in either format; binary `numeric` digits are formatted exactly.
+    - Other columns are formatted on the client from the captured value:
+      `bool`, `int2`, `int4`, `int8`, `oid` (exactly as the server formats them),
+      `float4`, `float8` (shortest round-trip form, which can differ from the server's text, for example under `extra_float_digits`),
+      `date`, `time`, `timestamp`, `timestamptz` (ISO 8601, `timestamptz` in UTC, while the server's text follows the session's
+      `DateStyle` and `TimeZone`), `uuid` and `timetz` (as the server formats them), `jsonb` (without its version byte),
+      and binary `bytea` (`\x` hex, as the server's default `bytea_output`).
+    - Types without a formatter fail with a clear message.
+  - `pq_raw(x)`: the captured bytes as a `blob::blob`, `NULL` entries for SQL `NULL`, interpreted through `pq_format`.
+    - It is defined for columns in the offsets layout and for dense columns of binary results;
+      for dense columns of text results it fails, because their text was not kept (open question 14), except for `numeric`.
+    - The format, and therefore `pq_raw()`, depends on the other columns of the query, since the format is chosen per result:
+      a `bytea` column gives `\x` hex text when another column forces a text result, and the raw bytes in a binary result.
   - `pq_type(x)`: a one-row data frame with `oid`, `typname`, `typtype`, `typcategory`, `elem`.
   - `pq_convert(x, ...)`: S3 generic that dispatches on the class vector; the default returns `x` unchanged.
     Methods provided by RPostgres:
@@ -557,7 +598,7 @@ and `pq_unresolved` takes the place of `pq_<typname>` and `pq_<kind>` while the 
     - `pq_convert.pq_array()`: a list of vectors, parsing one-dimensional array literals and converting the elements
       with the element type's mapping; multi-dimensional arrays become lists of arrays;
     - `pq_convert.pq_json()`: plain character with class `json` if jsonlite is installed, else plain character.
-  - Helpers for conversion after fetching, built on `pq_text()`: `pq_as_integer64(x)` for exact `int8` values.
+  - Helpers for conversion after fetching: `pq_as_integer64(x)` reads the captured `int64` values of an `int8` column directly.
   - Other packages add methods for their types, for example `pq_convert.pq_geometry()` in sf,
     which reads `pq_text()` as hex EWKB; this provides the hook #132 asked for.
 - vctrs integration, registered conditionally when vctrs is loaded (vctrs stays in Suggests):
@@ -576,7 +617,7 @@ See open question 1 for the alternatives.
   - `"integer64"`: double storage holding `int64_t` bits, class `integer64`;
   - `"integer"`: integer, `NA` for values outside the 32-bit range, with one warning per column from `dbFetch()` (new mapping only);
   - `"numeric"`: double, like the default;
-  - `"character"`: character, the text as delivered.
+  - `"character"`: character, formatted from the `int64` value, which matches the server's text for `int8`.
 - The `bigint` value is fixed per connection, so a column's type never changes between `dbFetch()` calls of one result.
   There is no per-query or per-fetch `bigint` argument.
 
@@ -633,15 +674,17 @@ See open question 1 for the alternatives.
 
 All of these are expectations to be checked by the benchmarks.
 
-- `dbFetch()` time drops to network transfer, the per-row `PQgetResult()`, and a copy per cell, with parsing deferred.
+- `dbFetch()` time drops to network transfer, the per-row `PQgetResult()`, and a copy per cell,
+  plus one decode per fixed-width text cell (open question 14);
+  the creation of R objects (strings, blobs, materialized vectors) is deferred.
   - Largest gain: wide results where only a few columns are used, and `n = Inf` fetches
     that are immediately filtered or summarized by code that uses `Elt` or `Get_region`.
   - Single-row mode stays the bottleneck on libpq < 17; chunked rows mode should give a measurable speedup on top.
-- Full materialization costs the same decoding as today, plus the copy;
-  for dense binary columns it is a byte swap per value, which #667's benchmark suggests is cheaper than text parsing
-  (see "Text versus binary format").
-- Text columns whose decoder can fail are decoded once at copy time for the status (see "Decoders"),
-  so for them the deferral saves the R allocation, not the parsing; binary results avoid this pass.
+- Full materialization of a dense column is a copy (text results, already decoded) or a byte swap and conversion per value
+  (binary results); strings and blobs cost the same as today.
+- #667's benchmark measured binary faster than text for `timestamptz`, `float8`, `int8`, and `bytea`,
+  and no different for `int4`, `date`, and `bool` (see "Text versus binary format");
+  on the ALTREP path, fixed-width text columns are parsed once, at copy, so the difference shows up in `dbFetch()` time.
 - No change for `dbExecute()` and statements without a result.
 
 ### Tests
@@ -671,6 +714,13 @@ All of these are expectations to be checked by the benchmarks.
   - the same type with `immediate = TRUE`: unresolved first, resolved on the next query, same storage both times;
   - a type miss inside an aborted transaction leaves the column unresolved and does not fail;
   - interrupts during the drain (`test-checkInterrupts.R` extended) leave no live chunk after `gc()`;
+  - the same queries in text and binary results give identical values,
+    and `pq_raw()` of a `bytea` column gives `\x` hex text or raw bytes depending on the result format;
+  - `pq_text()` of `numeric` returns the captured digits, and `pq_as_integer64()` returns exact `int8` values in both formats;
+  - binary `timetz` formats like the server's text;
+  - from phase 5, an execution type that differs from the description gives a blob with `pq_format = "binary"` in v2
+    and the documented error in the legacy mapping;
+  - legacy `money` warnings are identical to today's;
   - the regressions from #509, #455, #444, and #526.
 - Chunked rows mode and single-row mode produce identical results, tested where libpq ≥ 17 is available in CI.
 
@@ -705,27 +755,33 @@ Later phases add new files instead of editing these where possible.
     they are resolved per column in `begin()`.
   - Starts after #659 and #660 merge and carries their parsers; the text variants are behavior-neutral.
   - Touches `src/PqColumnDataSource.cpp/.h` and adds the decoder files, as #667 chooses.
-- #667's phase 2 (binary switch) adds the result format to `_cache` and the `formats` argument of `begin()`;
-  it is not an ALTREP phase, but ALTREP phase 2 uses the format once it is merged.
+- #667's phase 2 (binary switch) adds the result format to `_cache` and the `formats` argument of `begin()`,
+  and updates the signatures of the sinks that exist then; it is not an ALTREP phase.
 - Phase 2: chunk and numeric ALTREP columns, ALTREP's first own phase, built on phase 1.
-  - The chunk owner with R-owned blocks in both layouts (dense for fixed-width binary columns, offsets otherwise),
+  - Text results only: the ALTREP sink overrides whichever `begin()` is on `main`.
+  - The chunk owner with R-owned blocks in both layouts (dense for fixed-width columns decoded at copy, offsets otherwise),
     the ALTREP sink, the view, and the integer, real, and logical classes
     for `int2`, `int4`, `oid`, `int8`, `float4`, `float8`, `numeric`, `bool`;
     all other columns are materialized eagerly from the chunk at freeze time with the phase 1 decoders.
-  - Until #667's phase 2 is merged, every result is text and only the offsets layout is exercised;
-    the dense layout is tested as soon as binary results exist.
-  - The `altrep` switch (with `type_mapping = "legacy"` only), `bigint` handled in C++, copy-time `No_NA` and `int8` checks.
+  - The `altrep` switch (with `type_mapping = "legacy"` only), `bigint` handled in C++
+    (`int8` decoded to `int64` and converted to double, integer, or `integer64`), copy-time `No_NA` and decoder-failure counts.
   - Phases 2 to 4 keep R's `finalize_types()` on the `conn@typnames` snapshot until phase 5.
   - Adds `src/PqChunk.cpp/.h`, `src/PqAltrep.cpp/.h`, `src/PqAltrepSink.cpp/.h`;
     touches `src/result.cpp`, `src/cpp11.cpp` and `R/cpp11.R` (generated), `R/dbConnect_PqDriver.R`, `R/PqConnection.R`,
     `R/dbFetch_PqResult.R`, `R/dbSendQuery_PqConnection.R`, `DESCRIPTION`.
+- Phase 2b: binary results, after #667's phase 2.
+  - The ALTREP sink overrides the five-argument `begin()`, stores binary fixed-width columns densely as received
+    (with the `PQgetlength()` check), stores binary variable-width cells (raw `bytea`) in the offsets layout,
+    and converts per element with a byte swap.
+  - Its own tests: every type identical between text and binary results, in both mappings, including the `NA` rules.
+  - Touches `src/PqChunk.cpp/.h`, `src/PqAltrep.cpp`, `src/PqAltrepSink.cpp/.h`.
 - Phase 3: strings.
-  - The string class with lazy, per-instance fill; text-like types and `bigint = "character"`.
+  - The string class with lazy, per-instance fill; text-like types and `bigint = "character"` (formatted from `int64`).
   - Touches `src/PqAltrep.cpp/.h`, `src/PqAltrepSink.cpp`.
 - Phase 4: dates and times.
   - `date`, `time`, `timestamptz` lazy with classes and `tzone` set in C++; `timestamp` lazy, with R post-processing kept.
   - Dense binary `date`, `time`, `timestamp`, `timestamptz` columns convert per element from the 2000-01-01 epoch;
-    text results use the text decoders.
+    text results are decoded at copy (phase 2); the binary conversion needs phase 2b.
   - Touches `src/PqAltrep.cpp`, `src/PqAltrepSink.cpp`, `R/PqResult.R`.
 - Phase 5: type cache and resolution.
   - The C++ type cache, refresh on miss with re-preparing the unnamed statement (#509), deferred refresh for `immediate = TRUE`,
@@ -735,7 +791,8 @@ Later phases add new files instead of editing these where possible.
     `R/dbConnect_PqDriver.R`, `R/PqResult.R`, `R/dbColumnInfo_PqResult.R`, `NEWS.md`.
 - Phase 6: the new type mapping and exciting types.
   - `type_mapping = "v2"`; `bytea` and unknown types as lazy lists on R ≥ 4.3.0;
-    binary decoders for the v2 targets of `int8` and `oid` where #667 lacks them, coordinated with that effort;
+    `oid` as double; the binary-to-text formatter for `timetz` with `pq_timetz`;
+    the blob fallback for execution types without a binary decoder;
     the `pq_vctr` class family, `pq_text()`, `pq_raw()`, `pq_type()`, `pq_convert()` and its methods,
     `pq_as_integer64()`; conditional vctrs methods; documentation.
   - Adds `R/pq_vctr.R`, `R/pq_convert.R`; touches `src/PqAltrep.cpp`, `src/PqAltrepSink.cpp`, `NAMESPACE`, `DESCRIPTION`.
@@ -760,7 +817,7 @@ Later phases add new files instead of editing these where possible.
     They are not plain character by default (see open question 2).
   - #444: arrays get `pq_convert()` to a list of typed vectors.
   - The hook asked for in #132: `pq_convert()` methods plus `pq_text()` and `pq_raw()` and the OID.
-  - The need behind #182, in the way its closing comment suggests: conversion after fetching, from the stored text.
+  - The need behind #182, in the way its closing comment suggests: conversion after fetching, from the captured bytes.
   - #539 and #526: result types are taken from the execution, not from the prepare-time description.
   - Silent overflow of `oid` values and the broken parsing of `money`.
 - Does not fix:
@@ -777,7 +834,7 @@ Each question lists the alternatives, the recommended one first, and says where 
 
 1. How is `int8` represented, given the existing `bigint` argument?
    - (recommended) In the new mapping, `int8` becomes double by default;
-     exact values stay available from the stored text with `pq_text()` or `pq_as_integer64()` (conversion after fetching),
+     exact values stay available from the captured bytes with `pq_text()` or `pq_as_integer64()` (conversion after fetching),
      and `dbFetch()` warns when values beyond ±2^53 lost precision.
      A `bigint` passed explicitly to `dbConnect()` is still honored; the legacy path is unchanged.
      This matches the request ("doubles for larger") and the closing comment of #182.
@@ -805,7 +862,8 @@ Each question lists the alternatives, the recommended one first, and says where 
    - Keep R ≥ 3.1.0 and compile the ALTREP code only on R ≥ 3.5.0, keeping the legacy path for older R.
      This departs from the request on R < 3.5.0, where no column is ALTREP.
 4. How is `numeric` (decimal) represented?
-   - (recommended) Double, as today; exact values are available with `pq_text()` while the column is an RPostgres ALTREP vector.
+   - (recommended) Double, as today; exact values are available from the captured bytes with `pq_text()`
+     while the column is an RPostgres ALTREP vector.
      This follows "whatever type is necessary to fit" only approximately, because doubles do not fit every decimal exactly.
    - Use `PQfmod()`: integer for `numeric(p, 0)` with `p <= 9`, double otherwise; this changes the type of existing columns.
    - An exciting type with class `pq_numeric` over double storage; risky because arithmetic keeps the class.
@@ -837,7 +895,8 @@ Each question lists the alternatives, the recommended one first, and says where 
 8. Does the chunk copy cell bytes or keep `PGresult`s?
    - (recommended) Copy into R-owned blocks; the sink never keeps a `PGresult`.
      Required for single-row mode, consistent with the sink contract, and visible to the garbage collector.
-     For fixed-width binary columns the copy is dense at native width (#667), so it is about as small as the `PGresult` data.
+     Fixed-width columns are stored densely at native width, as received in binary results (#667)
+     and decoded in text results (open question 14), so the copy is about as small as the values themselves.
      In chunked rows mode only `fetch_into()` keeps the one partly consumed `PGresult` (see "Draining libpq").
      It departs from the wording "holds whatever libpq returns" only in that the bytes are held in a copy.
    - Keep `PGresult`s when chunked rows mode is available and copy only in single-row mode, avoiding one copy on libpq ≥ 17;
@@ -885,3 +944,16 @@ Each question lists the alternatives, the recommended one first, and says where 
     - No: gate the refresh and the C++ lookup on `altrep = TRUE`, and keep the legacy path on the `conn@typnames` snapshot.
       The default path stays exactly as today, including the `pq_NA` bug, until the default switch in phase 8.
       This follows the request's scope strictly, at the cost of two code paths for type lookup.
+14. Are fixed-width text columns decoded into native form at copy time?
+    - (recommended) Yes: `append()` decodes each fixed-width cell of a text result once and stores the value in the dense layout,
+      like a binary result.
+      There is one parse per cell, `No_NA` is accurate, decoder failures and range warnings come from `dbFetch()`,
+      and the memory figures of text results are as small as those of binary results.
+      The text bytes are kept only where the exactness of `pq_text()` needs them (`numeric`).
+      This departs from "holds whatever libpq returns" in that these text cells are held decoded,
+      and parsing is not deferred for them; the creation of R objects still is.
+    - No: keep the text bytes in the offsets layout and parse lazily in `Elt` and `Get_region`.
+      `No_NA` then reports "unknown" (0) for text numeric columns,
+      and the warnings that need values (`bigint` range, `money` failures) require one extra pass in `dbFetch()`
+      over the affected columns only.
+      Parsing is deferred as the request implies, at the cost of parsing twice for warned columns and of 16 to 20 bytes per `int4` cell.
