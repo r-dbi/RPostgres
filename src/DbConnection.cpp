@@ -97,7 +97,7 @@ void DbConnection::cancel_query() {
   //  * the connection is invalid.
   PGcancel* cancel = PQgetCancel(pConn_);
   if (cancel == NULL) {
-    cpp11::stop(std::string("Connection error detected via PQgetCancel()"));
+    conn_stop("Connection error detected via PQgetCancel()");
   }
 
   // PQcancel() actually issues the cancel command to the backend.
@@ -307,8 +307,12 @@ void DbConnection::result_stop(
   // R process, also when libpq wraps it in a result.
   const char* res_msg = res ? PQresultErrorMessage(res) : NULL;
   const bool from_server = res && PQresultErrorField(res, PG_DIAG_SQLSTATE);
-  std::string full = std::string(msg) + " : " +
-                     (res_msg && *res_msg ? res_msg : PQerrorMessage(conn));
+  // Without a result or a connection, the message is the step alone.
+  std::string full = std::string(msg);
+  if (res || conn) {
+    full += " : ";
+    full += res_msg && *res_msg ? res_msg : PQerrorMessage(conn);
+  }
 
   // Copy the libpq diagnostic fields into C++ strings and release `res`
   // before allocating any R object, so that an R error during allocation
@@ -370,8 +374,6 @@ void DbConnection::result_stop(
     statement_sexp = cpp11::safe[Rf_ScalarString](statement_char);
   }
 
-  // Looked up on every call rather than cached in a static,
-  // so that a reloaded namespace is honored; this only runs on errors.
   cpp11::writable::strings warnings_sexp(
     static_cast<R_xlen_t>(warnings.size())
   );
@@ -380,6 +382,8 @@ void DbConnection::result_stop(
       cpp11::r_string(cpp11::safe[Rf_mkCharCE](warnings[i].c_str(), CE_NATIVE));
   }
 
+  // Looked up on every call rather than cached in a static,
+  // so that a reloaded namespace is honored; this only runs on errors.
   cpp11::function signal_pq_error =
     cpp11::package("RPostgres")["signal_pq_error"];
   signal_pq_error(step.c_str(), message, fields, statement_sexp, warnings_sexp);
@@ -409,7 +413,7 @@ cpp11::list DbConnection::wait_for_notify(int timeout_secs) {
   while (TRUE) {
     // See if there's a notification waiting, if so return it
     if (!PQconsumeInput(pConn_)) {
-      cpp11::stop("Failed to consume input from the server");
+      conn_stop("Failed to consume input from the server");
     }
     if ((notify = PQnotifies(pConn_)) != NULL) {
       out = cpp11::list(
@@ -428,14 +432,15 @@ cpp11::list DbConnection::wait_for_notify(int timeout_secs) {
 
     // Open DB socket and wait for new data for at most (timeout_secs) seconds
     if ((socket = PQsocket(pConn_)) < 0) {
-      cpp11::stop("Failed to get connection socket");
+      conn_stop("Failed to get connection socket");
     }
     FD_ZERO(&input);
     FD_SET(socket, &input);
     timeval timeout = { 0, 0 };
     timeout.tv_sec = timeout_secs;
     if (select(socket + 1, &input, NULL, NULL, &timeout) < 0) {
-      cpp11::stop("select() on the connection failed");
+      // Not a libpq error: no libpq text.
+      result_stop(NULL, "select() on the connection failed", NULL);
     }
   }
 }

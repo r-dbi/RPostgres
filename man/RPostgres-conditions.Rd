@@ -69,8 +69,9 @@ See \url{https://www.postgresql.org/docs/current/errcodes-appendix.html} for the
 
 A warning that arises while the failing call runs,
 such as a failed attempt to cancel the previous query,
-is not signaled but travels with the error,
+is not signaled but travels with an \code{RPostgres_error}, also one without a code,
 so that a warning handler or \code{options(warn = 2)} cannot replace the error.
+An ordinary error, listed below, drops such warnings.
 Such warnings are in the \code{warnings} field, a character vector or \code{NULL},
 and follow the other bullets as \verb{i Warning:} bullets.
 }
@@ -79,10 +80,15 @@ and follow the other bullets as \verb{i Warning:} bullets.
 An error detected by libpq rather than reported by the server,
 such as a lost connection,
 still carries the \code{RPostgres_error} class but has no \code{sqlstate}.
-Its message is the step that failed followed by libpq's text, without bullets.
+Its message is the step that failed followed by libpq's text,
+with no bullets other than those for warnings.
+A query interrupted while waiting for the server (\code{"Interrupted."})
+and a failure to wait on the connection's socket are classed the same way,
+without libpq's text.
 A lost connection detected outside of running a statement,
 for instance while quoting, has no call.
 Errors raised by \code{\link[DBI:dbConnect]{DBI::dbConnect()}}, by \code{\link[=postgresImportLargeObject]{postgresImportLargeObject()}} and \code{\link[=postgresExportLargeObject]{postgresExportLargeObject()}},
+by using a connection after \code{\link[DBI:dbDisconnect]{DBI::dbDisconnect()}},
 and by checks of the arguments in R or C++
 are ordinary errors without these classes and fields.
 }

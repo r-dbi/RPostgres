@@ -69,8 +69,9 @@
 #'
 #' A warning that arises while the failing call runs,
 #' such as a failed attempt to cancel the previous query,
-#' is not signaled but travels with the error,
+#' is not signaled but travels with an `RPostgres_error`, also one without a code,
 #' so that a warning handler or `options(warn = 2)` cannot replace the error.
+#' An ordinary error, listed below, drops such warnings.
 #' Such warnings are in the `warnings` field, a character vector or `NULL`,
 #' and follow the other bullets as `i Warning:` bullets.
 #'
@@ -79,10 +80,15 @@
 #' An error detected by libpq rather than reported by the server,
 #' such as a lost connection,
 #' still carries the `RPostgres_error` class but has no `sqlstate`.
-#' Its message is the step that failed followed by libpq's text, without bullets.
+#' Its message is the step that failed followed by libpq's text,
+#' with no bullets other than those for warnings.
+#' A query interrupted while waiting for the server (`"Interrupted."`)
+#' and a failure to wait on the connection's socket are classed the same way,
+#' without libpq's text.
 #' A lost connection detected outside of running a statement,
 #' for instance while quoting, has no call.
 #' Errors raised by [DBI::dbConnect()], by [postgresImportLargeObject()] and [postgresExportLargeObject()],
+#' by using a connection after [DBI::dbDisconnect()],
 #' and by checks of the arguments in R or C++
 #' are ordinary errors without these classes and fields.
 #'
@@ -232,7 +238,8 @@ pq_statement_excerpt <- function(statement, position) {
     return(NULL)
   }
   pos <- suppressWarnings(as.integer(position))
-  n <- nchar(statement)
+  # NA for a statement that is not valid in its encoding.
+  n <- nchar(statement, allowNA = TRUE)
   if (is.na(pos) || is.na(n) || pos < 1L || pos > n + 1L) {
     return(NULL)
   }

@@ -466,19 +466,8 @@ bool PqResultImpl::step_run() {
     if (!proceed) {
       pConnPtr_->cancel_query();
       complete_ = TRUE;
-      // A failed cancel travels with the error,
-      // the entry point does not get to raise it.
-      std::string msg = "Interrupted.";
-      const std::vector<std::string> warnings = take_deferred_warnings();
-      for (size_t i = 0; i < warnings.size(); ++i) {
-        std::string w = warnings[i];
-        // libpq ends its messages with a newline.
-        while (!w.empty() && w[w.size() - 1] == '\n') {
-          w.erase(w.size() - 1);
-        }
-        msg += "\nWarning: " + w;
-      }
-      cpp11::stop("%s", msg.c_str());
+      // Classed like the other errors, carrying a failed cancel's warning.
+      DbConnection::result_stop(NULL, "Interrupted.", NULL);
     }
 
     need_cache_reset = true;
@@ -585,7 +574,7 @@ bool PqResultImpl::wait_for_data() {
 
   // update db connection state using data available on the socket
   if (!PQconsumeInput(pConn_)) {
-    cpp11::stop("Failed to consume input from the server");
+    conn_stop("Failed to consume input from the server");
   }
 
   // check if PQgetResult will block before waiting
@@ -599,7 +588,7 @@ bool PqResultImpl::wait_for_data() {
 
   socket = PQsocket(pConn_);
   if (socket < 0) {
-    cpp11::stop("Failed to get connection socket");
+    conn_stop("Failed to get connection socket");
   }
 
   do {
@@ -623,13 +612,16 @@ bool PqResultImpl::wait_for_data() {
       if (SOCKERR == SOCKET_EINTR) {
         return false;
       } else {
-        cpp11::stop("select() failed with error code %d", SOCKERR);
+        // Not a libpq error: no libpq text.
+        std::string msg =
+          "select() failed with error code " + std::to_string(SOCKERR);
+        DbConnection::result_stop(NULL, msg.c_str(), NULL);
       }
     }
 
     // update db connection state using data available on the socket
     if (!PQconsumeInput(pConn_)) {
-      cpp11::stop("Failed to consume input from the server");
+      conn_stop("Failed to consume input from the server");
     }
   } while (PQisBusy(pConn_));  // check if PQgetResult will still block
 

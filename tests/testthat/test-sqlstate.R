@@ -385,6 +385,10 @@ test_that("the statement excerpt points to the position", {
   expect_null(excerpt("SELECT", "0"))
   expect_null(excerpt("SELECT", "8"))
   expect_null(excerpt("SELECT", "abc"))
+  # nor for a statement that is not valid UTF-8
+  invalid <- "SELECT '\xff', x"
+  Encoding(invalid) <- "UTF-8"
+  expect_null(excerpt(invalid, "15"))
 })
 
 test_that("conditionMessage() is the primary text followed by the fields", {
