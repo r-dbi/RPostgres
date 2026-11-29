@@ -32,3 +32,4 @@
 ^air\.toml$
 ^\.clang-format$
 ^\.ccache$
+^\.clang-format-ignore$
