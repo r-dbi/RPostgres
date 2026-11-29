@@ -299,30 +299,45 @@ void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
   std::string full = std::string(msg) + " : " +
                      (res_msg && *res_msg ? res_msg : PQerrorMessage(conn));
 
-  // Collect libpq diagnostic fields. Absent fields are stored as NULL so the
-  // R side sees a stable set of names.
-  cpp11::writable::list fields;
-  cpp11::writable::strings names;
-  auto add_field = [&](const char* name, int code) {
-    const char* v = res ? PQresultErrorField(res, code) : NULL;
-    fields.push_back(v ? cpp11::as_sexp(std::string(v)) : R_NilValue);
-    names.push_back(name);
+  // Copy the libpq diagnostic fields into C++ strings and release `res`
+  // before allocating any R object, so that an R error during allocation
+  // cannot leak it.
+  static const struct {
+    const char* name;
+    int code;
+  } diag[] = {
+    { "sqlstate", PG_DIAG_SQLSTATE },
+    { "hint", PG_DIAG_MESSAGE_HINT },
+    { "detail", PG_DIAG_MESSAGE_DETAIL },
+    { "context", PG_DIAG_CONTEXT },
+    { "table", PG_DIAG_TABLE_NAME },
+    { "column", PG_DIAG_COLUMN_NAME },
+    { "datatype", PG_DIAG_DATATYPE_NAME },
+    { "constraint", PG_DIAG_CONSTRAINT_NAME },
+    { "schema", PG_DIAG_SCHEMA_NAME },
   };
-  add_field("sqlstate", PG_DIAG_SQLSTATE);
-  add_field("hint", PG_DIAG_MESSAGE_HINT);
-  add_field("detail", PG_DIAG_MESSAGE_DETAIL);
-  add_field("context", PG_DIAG_CONTEXT);
-  add_field("table", PG_DIAG_TABLE_NAME);
-  add_field("column", PG_DIAG_COLUMN_NAME);
-  add_field("datatype", PG_DIAG_DATATYPE_NAME);
-  add_field("constraint", PG_DIAG_CONSTRAINT_NAME);
-  add_field("schema", PG_DIAG_SCHEMA_NAME);
-  fields.names() = names;
+  const size_t n_diag = sizeof(diag) / sizeof(diag[0]);
+  std::vector<std::pair<bool, std::string> > values;
+  for (size_t i = 0; i < n_diag; ++i) {
+    const char* v = res ? PQresultErrorField(res, diag[i].code) : NULL;
+    values.push_back(std::make_pair(v != NULL, v ? std::string(v) : ""));
+  }
 
   // We own `res`: clear it now that all fields have been copied out.
   if (res) {
     PQclear(res);
   }
+
+  // Absent fields are stored as NULL so the R side sees a stable set of names.
+  cpp11::writable::list fields(static_cast<R_xlen_t>(n_diag));
+  cpp11::writable::strings names(static_cast<R_xlen_t>(n_diag));
+  for (size_t i = 0; i < n_diag; ++i) {
+    if (values[i].first) {
+      fields[i] = cpp11::as_sexp(values[i].second);
+    }
+    names[i] = diag[i].name;
+  }
+  fields.names() = names;
 
   static cpp11::function signal_pq_error =
     cpp11::package("RPostgres")["signal_pq_error"];
