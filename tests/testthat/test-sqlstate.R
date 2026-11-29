@@ -147,6 +147,18 @@ test_that("errors detected by libpq carry the class but no SQLSTATE", {
 
   pid <- dbGetQuery(victim, "SELECT pg_backend_pid() AS pid")$pid
   dbGetQuery(con, "SELECT pg_terminate_backend($1)", params = list(pid))
+  # pg_terminate_backend() only signals the backend; wait until it is gone.
+  for (i in 1:50) {
+    alive <- dbGetQuery(
+      con,
+      "SELECT count(*) AS n FROM pg_stat_activity WHERE pid = $1",
+      params = list(pid)
+    )$n
+    if (alive == 0) {
+      break
+    }
+    Sys.sleep(0.1)
+  }
 
   cnd <- tryCatch(dbGetQuery(victim, "SELECT 1"), error = function(e) e)
   expect_s3_class(cnd, "RPostgres_error")
