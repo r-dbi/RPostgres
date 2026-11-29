@@ -167,6 +167,9 @@ test_that("errors detected by libpq carry the class but no SQLSTATE", {
     grep("^RPostgres_error_", class(cnd), value = TRUE),
     character()
   )
+  # No bullets: the message is the step followed by libpq's full text.
+  expect_match(conditionMessage(cnd), "^Failed to [a-z ]+ : .+")
+  expect_false(grepl("SQLSTATE", conditionMessage(cnd)))
 })
 
 test_that("existing handlers for plain errors still catch server errors", {
@@ -190,11 +193,7 @@ test_that("diagnostic fields are filled in", {
   con <- postgresDefault()
   on.exit(dbDisconnect(con))
 
-  # Server messages follow `lc_messages`, which only a privileged role may set.
-  tryCatch(
-    dbExecute(con, "SET lc_messages TO 'C'"),
-    RPostgres_error = function(e) skip("Cannot set lc_messages")
-  )
+  local_c_messages(con)
 
   dbExecute(
     con,
@@ -246,47 +245,131 @@ test_that("diagnostic fields are filled in", {
   expect_identical(cnd$datatype, "int4")
 })
 
-test_that("server errors are formatted nicely", {
+test_that("conditionMessage() is the primary text followed by the fields", {
   con <- postgresDefault()
   on.exit(dbDisconnect(con))
+  local_c_messages(con)
 
-  # Server messages follow `lc_messages`, which only a privileged role may set.
-  tryCatch(
-    dbExecute(con, "SET lc_messages TO 'C'"),
-    RPostgres_error = function(e) skip("Cannot set lc_messages")
-  )
-
-  # Drop the server-dependent CONTEXT / LINE / position lines so the snapshot is
-  # stable across PostgreSQL versions.
-  scrub <- function(x) {
-    x <- x[!grepl("^(CONTEXT|LINE|DETAIL|\\s*\\^)", x)]
-    x
-  }
-
-  expect_snapshot(
-    error = TRUE,
-    transform = scrub,
-    dbGetQuery(con, "SELECT * FROM no_such_table_579")
-  )
-
-  expect_snapshot(
-    error = TRUE,
-    transform = scrub,
+  cnd <- tryCatch(
     dbExecute(
       con,
-      "DO $$ BEGIN RAISE EXCEPTION 'boom' USING ERRCODE = 'FS002'; END $$;"
+      "DO $$ BEGIN RAISE EXCEPTION 'boom' USING ERRCODE = 'FS002', DETAIL = 'more', HINT = 'fix it'; END $$;"
+    ),
+    error = function(e) e
+  )
+  expect_identical(
+    conditionMessage(cnd),
+    paste(
+      "Failed to fetch row : boom",
+      "i SQLSTATE: FS002",
+      "i Detail: more",
+      "i Hint: fix it",
+      "i Context: PL/pgSQL function inline_code_block line 1 at RAISE",
+      sep = "\n"
+    )
+  )
+})
+
+test_that("printed errors: objects the statement refers to", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+  local_c_messages(con)
+
+  # Undefined table: the server sets only the position, not the table
+  expect_snapshot(
+    error = TRUE,
+    dbGetQuery(con, "SELECT * FROM no_such_table_579")
+  )
+  # Undefined column
+  expect_snapshot(
+    error = TRUE,
+    dbGetQuery(con, "SELECT no_such_column FROM pg_class")
+  )
+  # Syntax error
+  expect_snapshot(error = TRUE, dbGetQuery(con, "SELECT FROM WHERE"))
+})
+
+test_that("printed errors: constraint violations", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+  local_c_messages(con)
+
+  dbExecute(
+    con,
+    "CREATE TEMP TABLE t579_print (id int PRIMARY KEY, x int NOT NULL CHECK (x > 0))"
+  )
+  dbExecute(con, "INSERT INTO t579_print VALUES (1, 1)")
+
+  # Unique violation: detail, schema, table, constraint
+  expect_snapshot(
+    error = TRUE,
+    transform = scrub_temp_schema,
+    dbExecute(con, "INSERT INTO t579_print VALUES (1, 1)")
+  )
+  # Not-null violation: column
+  expect_snapshot(
+    error = TRUE,
+    transform = scrub_temp_schema,
+    dbExecute(con, "INSERT INTO t579_print VALUES (2, NULL)")
+  )
+  # Check violation
+  expect_snapshot(
+    error = TRUE,
+    transform = scrub_temp_schema,
+    dbExecute(con, "INSERT INTO t579_print VALUES (3, -1)")
+  )
+  # The same through COPY
+  expect_snapshot(
+    error = TRUE,
+    transform = scrub_temp_schema,
+    dbAppendTable(con, "t579_print", data.frame(id = 1L, x = 1L))
+  )
+})
+
+test_that("printed errors: data type", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+  local_c_messages(con)
+
+  # Invalid input for a type
+  expect_snapshot(error = TRUE, dbGetQuery(con, "SELECT 'abc'::int"))
+
+  # A domain constraint names the data type
+  dbExecute(con, "CREATE DOMAIN pg_temp.posint_579 AS int CHECK (VALUE > 0)")
+  expect_snapshot(
+    error = TRUE,
+    transform = scrub_temp_schema,
+    dbGetQuery(con, "SELECT (-1)::pg_temp.posint_579")
+  )
+})
+
+test_that("printed errors: raised by PL/pgSQL", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+  local_c_messages(con)
+
+  # Custom code with detail, hint and context
+  expect_snapshot(
+    error = TRUE,
+    dbExecute(
+      con,
+      "DO $$ BEGIN RAISE EXCEPTION 'boom' USING ERRCODE = 'FS002', DETAIL = 'more', HINT = 'fix it'; END $$;"
     )
   )
 
-  dbExecute(con, "CREATE TEMP TABLE t579_snap (id int PRIMARY KEY)")
-  dbAppendTable(con, "t579_snap", data.frame(id = 1L))
+  # Context over several lines from a function
+  dbExecute(
+    con,
+    "CREATE FUNCTION pg_temp.f579() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN 1 / 0; END $$"
+  )
   expect_snapshot(
     error = TRUE,
-    transform = scrub,
-    dbAppendTable(con, "t579_snap", data.frame(id = 1L))
+    transform = scrub_temp_schema,
+    dbGetQuery(con, "SELECT pg_temp.f579()")
   )
 
+  # At fetch time
   res <- dbSendQuery(con, "SELECT 1 / (3 - generate_series(1, 5)) AS x")
-  expect_snapshot(error = TRUE, transform = scrub, dbFetch(res))
+  expect_snapshot(error = TRUE, dbFetch(res))
   dbClearResult(res)
 })

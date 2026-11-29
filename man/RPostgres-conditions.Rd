@@ -20,14 +20,31 @@ such as \code{\link[DBI:dbSendQuery]{DBI::dbSendQuery()}}, \code{\link[DBI:dbFet
 That can be a method DBI calls internally:
 an error in \code{\link[DBI:dbGetQuery]{DBI::dbGetQuery()}} or \code{\link[DBI:dbExecute]{DBI::dbExecute()}} names \code{dbSendQuery()},
 or \code{dbBind()} when \code{params} are given.
-The message keeps its format:
-the step that failed, such as "Failed to fetch row", followed by the message libpq reports.
 }
+\section{Message}{
+The first line of the message is the step that failed, such as "Failed to fetch row",
+followed by the server's primary message.
+Each field below that is set follows as an \code{i} bullet,
+in place of the \verb{DETAIL:}, \verb{HINT:} and \verb{CONTEXT:} lines of libpq's own text:
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{Error in `dbSendQuery()`:
+! Failed to fetch row : duplicate key value violates unique constraint "t_pkey"
+i SQLSTATE: 23505
+i Detail: Key (id)=(1) already exists.
+i Schema: public
+i Table: t
+i Constraint: t_pkey
+}\if{html}{\out{</div>}}
+
+\code{\link[=conditionMessage]{conditionMessage()}} returns all of these lines.
+}
+
 \section{Fields}{
 The following fields are attached to the condition object,
 each \code{NULL} when libpq did not supply a value:
-\code{sqlstate}, \code{hint}, \code{detail}, \code{context}, \code{table}, \code{column}, \code{datatype}, \code{constraint}, and \code{schema}.
-They map to the corresponding \verb{PG_DIAG_*} fields of libpq's \code{PQresultErrorField()}.
+\code{sqlstate}, \code{detail}, \code{hint}, \code{position}, \code{context}, \code{schema}, \code{table}, \code{column}, \code{datatype}, and \code{constraint}.
+They map to the corresponding \verb{PG_DIAG_*} fields of libpq's \code{PQresultErrorField()};
+\code{position} is the character offset into the statement, as a string.
 See \url{https://www.postgresql.org/docs/current/errcodes-appendix.html} for the codes.
 }
 
@@ -35,6 +52,7 @@ See \url{https://www.postgresql.org/docs/current/errcodes-appendix.html} for the
 An error detected by libpq rather than reported by the server,
 such as a lost connection,
 still carries the \code{RPostgres_error} class but has no \code{sqlstate}.
+Its message is the step that failed followed by libpq's text, without bullets.
 A lost connection detected outside of running a statement,
 for instance while quoting, has no call.
 Errors raised by \code{\link[DBI:dbConnect]{DBI::dbConnect()}}, by \code{\link[=postgresImportLargeObject]{postgresImportLargeObject()}} and \code{\link[=postgresExportLargeObject]{postgresExportLargeObject()}},

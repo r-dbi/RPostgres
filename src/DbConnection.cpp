@@ -293,15 +293,15 @@ void DbConnection::conn_stop(PGconn* conn, const char* msg) {
 }
 
 void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
-  // Backward-compatible message: prefer the result-specific text when
-  // available.
-  // A message from the server arrives in the client encoding, which RPostgres
-  // sets to UTF-8. A message that libpq produces itself, such as for a lost
-  // connection, is in the native encoding of the R process.
+  // The full libpq message, kept for errors that the server did not report.
+  // A server error always carries a SQLSTATE; its text arrives in the client
+  // encoding, which RPostgres sets to UTF-8. A message that libpq produces
+  // itself, such as for a lost connection, is in the native encoding of the
+  // R process, also when libpq wraps it in a result.
   const char* res_msg = res ? PQresultErrorMessage(res) : NULL;
-  const bool from_server = res_msg && *res_msg;
-  std::string full =
-    std::string(msg) + " : " + (from_server ? res_msg : PQerrorMessage(conn));
+  const bool from_server = res && PQresultErrorField(res, PG_DIAG_SQLSTATE);
+  std::string full = std::string(msg) + " : " +
+                     (res_msg && *res_msg ? res_msg : PQerrorMessage(conn));
 
   // Copy the libpq diagnostic fields into C++ strings and release `res`
   // before allocating any R object, so that an R error during allocation
@@ -311,6 +311,8 @@ void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
     int code;
   } diag[] = {
     { "sqlstate", PG_DIAG_SQLSTATE },
+    { "primary", PG_DIAG_MESSAGE_PRIMARY },
+    { "position", PG_DIAG_STATEMENT_POSITION },
     { "hint", PG_DIAG_MESSAGE_HINT },
     { "detail", PG_DIAG_MESSAGE_DETAIL },
     { "context", PG_DIAG_CONTEXT },
@@ -351,7 +353,7 @@ void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
   // so that a reloaded namespace is honored; this only runs on errors.
   cpp11::function signal_pq_error =
     cpp11::package("RPostgres")["signal_pq_error"];
-  signal_pq_error(message, fields);
+  signal_pq_error(msg, message, fields);
 
   // signal_pq_error() always calls stop(); this is an unreachable fallback.
   cpp11::stop("%s", full.c_str());  // # nocov
