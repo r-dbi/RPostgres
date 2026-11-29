@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "RPostgres_types.h"
+#include "DeferredWarnings.h"
 
 [[cpp11::register]]
 int client_version() {
@@ -26,6 +27,7 @@ bool connection_valid(cpp11::external_pointer<DbConnectionPtr> con_) {
 
 [[cpp11::register]]
 void connection_release(cpp11::external_pointer<DbConnectionPtr> con_) {
+  clear_deferred_warnings();
   if (!connection_valid(con_)) {
     cpp11::warning(std::string("Already disconnected"));
     return;
@@ -33,16 +35,15 @@ void connection_release(cpp11::external_pointer<DbConnectionPtr> con_) {
 
   DbConnectionPtr* con = con_.get();
   if (con->get()->has_query()) {
-    cpp11::warning(
-      std::string(
-        "There is a result object still in use.\n"
-        "The connection will be automatically released when it is closed"
-      )
+    defer_warning(
+      "There is a result object still in use.\n"
+      "The connection will be automatically released when it is closed"
     );
   }
 
   con->get()->disconnect();
   con_.reset();
+  raise_deferred_warnings();
 }
 
 [[cpp11::register]]
