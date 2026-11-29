@@ -31,7 +31,10 @@
 
 \item{params}{A list of query parameters to be substituted into a parameterised query.
 Query parameters are sent as strings, and the correct type is imputed by PostgreSQL.
-If this fails, you can manually cast the parameter with e.g. \code{"$1::bigint"}.}
+If this fails, you can manually cast the parameter with e.g. \code{"$1::bigint"}.
+Parameters are matched to the placeholders \verb{$1}, \verb{$2}, ... by position,
+so they must be unnamed, as must the columns of a stream
+passed to \code{\link[DBI:dbBindArrow]{DBI::dbBindArrow()}}.}
 
 \item{...}{Other arguments needed for compatibility with generic (currently ignored).}
 
