@@ -1,5 +1,23 @@
 # Changelog
 
+## RPostgres 1.4.10.9021 (2026-11-28)
+
+### Chore
+
+- Declare every vignette builder in DESCRIPTION
+  ([\#622](https://github.com/r-dbi/RPostgres/issues/622)).
+
+- Tidy DESCRIPTION with usethis::use_tidy_description()
+  ([\#621](https://github.com/r-dbi/RPostgres/issues/621)).
+
+### Continuous integration
+
+- Sync the workflows with cynkra/cynkratemplate
+  ([\#620](https://github.com/r-dbi/RPostgres/issues/620)).
+
+- Sync the workflows with cynkra/cynkratemplate
+  ([\#619](https://github.com/r-dbi/RPostgres/issues/619)).
+
 ## RPostgres 1.4.10.9020 (2026-10-11)
 
 ### Chore
