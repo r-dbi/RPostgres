@@ -55,13 +55,6 @@ It is explicitly not trying to:
 - bundle a client library: no `libpq` source ships with the package; the
   build links the one the platform provides and downloads a prebuilt
   binary where that one is missing or unsuitable
-- reproduce the full driver/connection/result generality the original
-  DBI design imagined: a driver has no real state and a PostgreSQL
-  connection can only have one result set, so the driver class is an
-  empty class used only for method dispatch, and a new query on a
-  connection cancels any result set still open on it
-- offer the whole specification on Redshift, where BLOBs are not
-  supported
 
 ## Installation
 
@@ -128,12 +121,9 @@ con <- dbConnect(RPostgres::Postgres(),dbname = 'DATABASE_NAME',
 
 ## Design notes
 
-The original DBI design imagined that each package could instantiate X
-drivers, with each driver having Y connections and each connection
-having Z results. This turns out to be too general: a driver has no real
-state, for PostgreSQL each connection can only have one result set. In
-the RPostgres package there’s only one class on the C side: a
-connection, which optionally contains a result set. On the R side, the
-driver class is just a dummy class with no contents (used only for
-dispatch), and both the connection and result objects point to the same
-external pointer.
+On the C++ side, a connection owns the libpq connection and remembers at
+most one current result set. The result object holds the state of its
+own query. An R result object holds its own external pointer to the C++
+result, separate from the connection’s. Sending a new query while a
+result set is still open warns, cancels the old query if it has not
+completed, and invalidates the old result.
