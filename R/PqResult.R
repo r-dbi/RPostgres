@@ -26,6 +26,9 @@ setClass(
 #' @param params A list of query parameters to be substituted into a parameterised query.
 #'   Query parameters are sent as strings, and the correct type is imputed by PostgreSQL.
 #'   If this fails, you can manually cast the parameter with e.g. `"$1::bigint"`.
+#'   Parameters are matched to the placeholders `$1`, `$2`, ... by position,
+#'   so they must be unnamed, as must the columns of a stream
+#'   passed to [DBI::dbBindArrow()].
 #' @param ... Other arguments needed for compatibility with generic (currently ignored).
 #' @examplesIf postgresHasDefault()
 #' library(DBI)
