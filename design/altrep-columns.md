@@ -23,7 +23,7 @@ Two switches control the change (see open questions 5 and 6):
 - `altrep`: whether columns are lazy ALTREP vectors backed by the chunk;
 - `type_mapping`: whether the new type mapping applies; it defaults to `"v2"` when `altrep = TRUE` and to `"legacy"` otherwise.
 
-With `altrep = TRUE, type_mapping = "legacy"`, `dbFetch()` returns the same values and classes as today, only lazily.
+With `altrep = TRUE, type_mapping = "legacy"`, `dbFetch()` returns the same values, classes, and warnings as today, only lazily.
 This is what makes the existing test suite usable for the ALTREP machinery.
 
 ## The data type problem today
@@ -106,7 +106,7 @@ How it works on `main` today:
    passing every `PGresult` to `sink.append()`.
 3. The sink copies the cell bytes of each `PGresult` into one **chunk**, an owner object created for this `dbFetch()` call.
 4. When the drain stops, the chunk is frozen; it is never appended to again.
-   Freezing computes per-column summaries (null count, `int8` range checks, see below).
+   Per-column summaries (NA-producing cells, `int8` range checks, see below) are computed while copying and stored at freeze.
 5. For each column, an ALTREP vector is created that references the chunk (see "ALTREP instances").
 6. The data frame is assembled from these columns with compact row names `c(NA, -n)`.
 7. The next `dbFetch()` call creates a new chunk; chunks never share state.
@@ -114,16 +114,21 @@ How it works on `main` today:
 ### Row sink (done by the Arrow effort)
 
 The parallel native Arrow effort, modeled on RSQLite, needs the same seam in the fetch path.
-It builds the interface in its own behavior-neutral pull request off `main`, on branch `claude/fetch-row-sink`,
+It builds the interface in its own behavior-neutral pull request off `main` (#638, branch `claude/fetch-row-sink`),
 and ALTREP phase 2 builds on it.
-The agreed interface is `src/PqRowSink.h`:
+The interface is `src/PqRowSink.h`.
+The `begin()` signature below is **proposed on #638** and not confirmed yet;
+the rest is agreed:
 
 ```cpp
 class PqRowSink {
 public:
-  virtual void begin(const PGresult* spec, const std::vector<DATA_TYPE>& types) {}
+  virtual ~PqRowSink() {}
+  // proposed on #638: fed from PqResultImpl::_cache, which also stores PQfmod() per column
+  virtual void begin(const std::vector<std::string>& names, const std::vector<Oid>& oids,
+                     const std::vector<int>& fmods, const std::vector<DATA_TYPE>& types) {}
   virtual void append(const PGresult* res) = 0;
-  virtual int remaining() const = 0;
+  virtual int remaining() const = 0;  // -1 means unbounded (n = -1)
 };
 ```
 
@@ -132,17 +137,14 @@ and `PqResultImpl::fetch_into(PqRowSink& sink, int n_max)` drives it.
 - Constraints:
   - `append()` gets the whole `PGresult`, which may hold several rows in chunked rows mode.
   - The sink never owns the `PGresult`; it copies what it needs before `append()` returns.
-  - `begin()` runs after the type cache is final, so the sink can rely on the OIDs and types it receives.
+  - `begin()` runs after the type cache is final, so the sink can rely on the names, OIDs, type modifiers, and types it receives.
+  - `remaining()` returns the number of rows the sink still accepts, or -1 for no limit.
 - The existing `PqDataFrame` becomes the legacy sink; the ALTREP sink and an Arrow builder are two more.
-- The ALTREP sink copies at most `remaining()` rows of each `PGresult`.
-  In single-row mode every `PGresult` holds one row, so nothing is left over.
-  Chunked rows mode can deliver more rows than `remaining()`;
-  the interface as agreed has no first-row argument for `append()`,
-  so phase 7 (chunked rows mode) must extend it, for example with `append(res, first_row)`,
-  in agreement with the Arrow effort.
-- The interrupt check every 1024 rows lived in `DbDataFrame::advance()`, which the ALTREP sink does not use.
-  The ALTREP sink calls `cpp11::check_user_interrupt()` itself, every 1024 copied rows,
-  so the behavior does not depend on what `fetch_into()` does.
+- In single-row mode every `PGresult` holds one row, so a sink never sees more rows than it accepts.
+  Chunked rows mode (phase 7) amends the contract, see "Draining libpq".
+- Interrupts: #638 has `fetch_into()` call `cpp11::check_user_interrupt()` every 1024 rows,
+  replacing the check in `DbDataFrame::advance()`.
+  The ALTREP sink therefore does not check for interrupts itself.
   If the check throws, the chunk is unreferenced R memory (see "Chunk layout") and is reclaimed by the next garbage collection;
   the C++ objects of the sink are destroyed by normal stack unwinding.
   What happens to the result itself after an interrupt is unchanged from today.
@@ -157,16 +159,18 @@ All bulk memory is owned by R objects, so that R's garbage collector sees it (se
 - Per column:
   - data blocks: `RAWSXP` vectors of 256 KiB, filled sequentially;
     a cell larger than a quarter block gets a block of its own, so no cell spans two blocks;
-  - an index: one 64-bit start offset per row into the virtual concatenation of the blocks,
-    stored in a `RAWSXP` and grown by doubling during the fetch (trimmed at freeze);
+  - an index: `n + 1` 64-bit offsets for `n` rows, where offset `i` is the start of cell `i` and offset `n` the end of the last cell,
+    counted in the virtual concatenation of the **used** bytes of all data blocks (unused tails of blocks are not counted);
+    the offsets live in fixed-size `RAWSXP` index blocks of 64 Ki entries, chained like the data blocks,
+    so the index is never copied, grown, or trimmed;
   - a null bitmap (one bit per row) and the null count;
   - a small array of block start offsets, so that row `i` maps to its block by binary search,
     and sequential access (`Get_region`) walks blocks without searching.
 - Each cell is copied with its NUL terminator, so the existing NUL-terminated parsers
   (`strtol()`, `strtod()`, the date and timestamp parsers) work on chunk bytes without a length-aware rewrite.
   The length of a cell is the difference of two consecutive offsets minus one.
-- Metadata: column names, OIDs, `PQfmod()` type modifiers, the resolved type descriptors, the row count,
-  and the per-column freeze summaries.
+- Metadata, stored as R vectors in the owner: column names, OIDs, `PQfmod()` type modifiers, the resolved type descriptors,
+  the row count, and the per-column summaries.
 - The chunk does not reference `PGconn`, `DbConnection`, or `PqResultImpl`.
 
 The chunk **copies** cell bytes and does not keep `PGresult`s (see open question 8).
@@ -184,8 +188,18 @@ We expect the copy to be cheap compared to network transfer and to the per-row `
   that hold up to `chunk_size` rows each.
   - The mode is set right after sending the query, before `n` of the first `dbFetch()` is known,
     so the chunk size is fixed (proposed: 1000 rows, tuned by benchmarks).
-  - Rows of a `PGresult` beyond `remaining()` stay in a carry-over held by `PqResultImpl`,
-    and become the first rows of the next `dbFetch()`; see "Row sink" for the interface extension this needs.
+  - A `PGresult` can hold more rows than the sink accepts, so the rest must survive until the next `dbFetch()`.
+    This keeps a `PGresult` alive past `append()`, which the current sink contract does not allow.
+    The amended contract, to be agreed with the Arrow effort in phase 7:
+    - `append(const PGresult* res, int first_row, int n_rows)`: the sink copies rows `first_row` to `first_row + n_rows - 1`,
+      with `n_rows` never above `remaining()`; it still never owns `res`;
+    - `fetch_into()` owns the `PGresult` and the row offset into it,
+      keeps the result across `dbFetch()` calls while rows are left, and clears it once fully consumed;
+    - `dbClearResult()` clears a partly consumed result.
+    The chunk still copies (open question 8): only `PqResultImpl` holds a `PGresult`, and at most one.
+  - Chunked rows mode is used only when it is compiled in and the result is fetched through a sink that supports the amended `append()`.
+    It applies to `altrep = FALSE` as well, because the legacy `PqDataFrame` sink is adapted in the same phase;
+    the legacy path's results must not change.
   - Detection is build-time only: `configure` and `configure.win` check for `PQsetChunkedRowsMode()` with a compile and link test.
     A binary built against libpq 17 needs libpq ≥ 17 at run time, like any binary linked against a newer shared library;
     a run-time `PQlibVersion()` check cannot help, because a missing symbol already fails at load time.
@@ -217,8 +231,9 @@ and it decides the R storage and class.
   - built-in OIDs (below 16384, PostgreSQL's first normal object ID) map through a static table;
   - user-defined OIDs (16384 and above) always get the storage of their class family, resolved or not;
   - resolution only adds the `pq_<typname>` and `pq_<kind>` classes and attributes.
-  - Domains are the exception: a domain over a built-in type resolves to the base type's storage, which needs the catalog.
-    An unresolved domain keeps the user-defined storage; see open question 9.
+  - Domains need no special case: the server's `SendRowDescriptionMessage()` (`src/backend/access/common/printtup.c`)
+    sends the base type and type modifier for a domain column, so a domain never appears as a result OID.
+    This also covers the `information_schema` domains, whose OIDs (12000 to 16383) are below the first normal object ID.
 - Refreshing the cache on a miss:
   - For prepared queries, the miss is known right after `PQdescribePrepared()`, while the connection is idle.
     The catalog query destroys the unnamed statement `""` that `PQprepare()` created and that every `bind_row()` executes
@@ -233,8 +248,12 @@ and it decides the R storage and class.
     The missing OIDs are recorded, and the refresh happens at the start of the next `dbSendQuery()` on an idle connection
     with a usable transaction state.
 - The descriptor is taken from the first `PGresult` of the actual execution, not from the prepare-time description,
-  which is what #539 asks for; `begin()` of the sink receives it.
+  which is what #539 asks for.
+  Today `_cache::set()` fills the cache only on its first initialization (from the prepare-time description),
+  so this needs `_cache` changes in phase 5: the first execution result re-fills names, OIDs, and type modifiers,
+  and only then does `fetch_into()` call `begin()` (with the signature proposed on #638).
   The check that all executions and statements return the same names and OIDs stays.
+- Whether this cache and refresh also apply to `altrep = FALSE` is open question 13.
 
 ### ALTREP instances
 
@@ -243,12 +262,16 @@ One ALTREP class per R storage type, registered with `[[cpp11::init]]` at load t
 `pq_altrep_string` (`altstring`), and `pq_altrep_list` (`altlist`, R ≥ 4.3.0 only).
 
 - Each instance has:
-  - `data1`: an external pointer to a small per-instance **view** (column index, state flags, fill bookkeeping),
-    whose protected slot holds the chunk owner, so the chunk lives as long as any instance that uses it;
+  - `data1`: a small R list, the per-instance **view**: the chunk owner, a `RAWSXP` with the column index and state flags,
+    and, for strings and lists, a `RAWSXP` fill bitmap;
+    the chunk lives as long as any instance that references it;
   - `data2`: `NULL`, or the materialized vector.
+- All state, of the chunk and of the views, lives in R objects; no C++ heap object and no C finalizer is involved.
+  Nothing can leak between allocation and registration, and no finalizer can point into an unloaded DLL.
 - Per-instance state, never in the shared chunk:
   - `dirty`: set when `Dataptr(x, writeable = TRUE)` was handed out;
-    after that, `No_NA` and `Is_sorted` return "unknown", because the caller may have written through the pointer;
+    after that, `No_NA` and `Is_sorted` return "unknown", because the caller may have written through the pointer.
+    `INTEGER()` and `REAL()` request a writable pointer, so in practice `dirty` is set for almost every materialized column;
   - for strings and lists, a fill bitmap and fill count for the lazily filled `data2`.
 - Materialization means: allocate `data2` as a plain vector and fill it from the chunk.
   It happens only through `Dataptr` and `Set_elt`.
@@ -262,19 +285,25 @@ Methods per class:
   - `Get_region(x, i, n, buf)`: the same for a range, walking blocks sequentially; used by `sum()`, `print()`, and others.
   - `Dataptr(x, writeable)`: materialize, then return the pointer; sets `dirty` if `writeable`.
   - `Dataptr_or_null(x)`: the pointer if materialized, else `NULL`, so that R prefers `Elt` and `Get_region`.
-  - `No_NA(x)`: true if the column has no nulls and the instance is not dirty.
+  - `No_NA(x)`: true if the column has no NA-producing cells and the instance is not dirty.
+    "NA-producing" is computed while copying in `append()`, without an extra pass:
+    SQL `NULL`, `NaN` for `float4`, `float8`, and `numeric` (R's `anyNA()` is true for `NaN`),
+    values outside the 32-bit range for `bigint = "integer"`, and the bit pattern of `NA_integer64` for `bigint = "integer64"`.
   - `Is_sorted(x)`: unknown, except for zero or one row and not dirty.
   - `Duplicate(x, deep)`: if not materialized, a new ALTREP instance with a new view on the same chunk;
     if materialized, a plain copy of `data2`.
     This matters because `attr<-`, `class<-`, `unclass()`, and vctrs proxies duplicate their argument.
   - `Extract_subset(x, indx, call)`: for in-range positive integer or double indices, a plain vector of the selected elements,
     parsed with `Elt`; `NULL` (letting R handle it) for anything else.
-    This keeps `head()` and `x[i]` from materializing the whole column.
+    R's default subsetting of ALTREP vectors already uses the `*_ELT` accessors, so this is an optimization, not a requirement.
   - `Inspect`: chunk address, column index, materialization and dirty state.
 - `pq_altrep_string` (R's `altstring` has no `Get_region`):
-  - `Length`, `Dataptr_or_null`, `No_NA`, `Is_sorted`, `Duplicate`, `Extract_subset`, `Inspect` as above.
+  - `Length`, `Dataptr_or_null`, `No_NA` (nulls only), `Is_sorted`, `Duplicate`, `Inspect` as above.
   - `Elt(x, i)`: if `data2` is not yet allocated, allocate it as a `STRSXP` of the full length;
     if element `i` is not filled, create it with `Rf_mkCharLenCE(..., CE_UTF8)`, store it, and mark it filled.
+    The first `Elt` therefore costs a full-length vector of pointers (8 bytes per row), even for one element.
+  - `Extract_subset(x, indx, call)`: creates the `CHARSXP`s of the selected elements directly, without allocating `data2`,
+    so `head()` stays cheap.
   - `Dataptr(x, writeable)`: fill all remaining elements, then return the pointer.
   - `Dataptr_or_null(x)`: non-`NULL` only when every element is filled, never for a partly filled `data2`.
   - `Set_elt(x, i, v)`: fill all remaining elements first (materialization), then set the element and mark the instance dirty.
@@ -294,20 +323,23 @@ ALTREP methods are called by R at arbitrary points, from C code that does not ex
   not `boost::lexical_cast`; any code that can throw (allocation) is wrapped and turned into an R error after cleanup.
 - No C++ object with a non-trivial destructor is live on the stack across an R API call that can `longjmp`
   (`Rf_allocVector()`, `Rf_mkCharLenCE()`, `Rf_error()`); where that is unavoidable, the call goes through `cpp11::unwind_protect()`.
-  The per-instance view lives on the heap and is owned by its external pointer, so a `longjmp` cannot leak it.
+  All persistent state lives in R objects, so a `longjmp` cannot leak it.
 - ALTREP methods emit no warnings.
   A lazy warning would fire at an arbitrary time and turn into an error under `options(warn = 2)`.
-  Conditions that need a warning are detected at freeze time and reported by `dbFetch()`:
+  Conditions that need a warning are detected while copying and reported by `dbFetch()`, **only with `type_mapping = "v2"`**:
   - `bigint = "integer"`: values outside the 32-bit range;
   - `int8` as double: values outside ±2^53, which lose precision.
-  The freeze-time check only parses `int8` cells with at least 10 (integer) or 16 (double) characters, so it stays cheap.
+  The check only parses `int8` cells with at least 10 (integer) or 16 (double) characters, so it stays cheap.
+  With `type_mapping = "legacy"`, these values become `NA` or lose precision silently,
+  as today, where `convert_bigint()` wraps the conversion in `suppressWarnings()`.
 - Thread safety: the numeric `Elt` and `Get_region` methods only read the chunk and do not allocate.
   The lazy string and list `Elt` methods allocate R objects and write `data2`, and they are **not thread-safe**.
-  Code that reads columns from several threads must call `DATAPTR()` (materialize) on the main thread first,
-  which R recommends for any ALTREP vector.
-- Finalizers are registered with `R_RegisterCFinalizerEx(..., onexit = TRUE)`.
-  All live views are also tracked in a global list and released in `R_unload_RPostgres()`,
-  so that no finalizer points into an unloaded DLL; columns cannot be used after the DLL is unloaded, as for any ALTREP class.
+  Code that reads columns from several threads must call `DATAPTR()` (materialize) on the main thread first.
+- DLL unload: there are no C finalizers (see "ALTREP instances"), so nothing points into the DLL after it is unloaded,
+  except the ALTREP class methods themselves; as for any ALTREP class, columns cannot be used after the DLL is unloaded.
+  `R_init_RPostgres()` is generated in `src/cpp11.cpp`, and the class registration goes through `[[cpp11::init]]`.
+  The hooks in `src/RPostgres-init.c` (`R_init_mypackage()`, `R_unload_mylib()`) are misnamed and never run;
+  fixing them (and the Windows `WSAStartup()` they intend) is a separate change.
 
 ### R storage per PostgreSQL type, with `type_mapping = "v2"`
 
@@ -378,7 +410,8 @@ Expected sizes per cell (estimates, to be confirmed by benchmarks):
 `dbFetch_PqResult()` must not touch the data of ALTREP columns.
 
 - `convert_bigint()` is skipped in ALTREP mode: the C++ side creates the column in the right type.
-- `finalize_types()` is skipped: classes are set in C++ when the column is created.
+- `finalize_types()`: in phases 2 to 4 it still runs on the `conn@typnames` snapshot, and `Duplicate` keeps the columns lazy;
+  from phase 5 on, classes are set in C++ when the column is created, and it is skipped.
 - `fix_timezone()` only changes the `tzone` attribute for `timestamptz`, which is set in C++.
   It remains for `timestamp` without time zone (materializing), until a later phase.
 - Even where R code still sets attributes, `Duplicate` keeps the result lazy.
@@ -424,10 +457,10 @@ See open question 1 for the alternatives.
 - Legacy mode (`altrep = FALSE`, or `type_mapping = "legacy"`): unchanged, `bigint` defaults to `"integer64"`.
 - New mapping: `int8` becomes double unless `bigint` was passed explicitly to `dbConnect()`.
   - Exact values remain available from the chunk with `pq_text()` or `pq_as_integer64()`, as long as the column is not copied.
-  - `dbFetch()` warns once per column when values outside ±2^53 lost precision (freeze-time check).
+  - `dbFetch()` warns once per column when values outside ±2^53 lost precision (checked while copying).
 - An explicit `bigint` is honored, and the column is created in that type directly:
   - `"integer64"`: double storage holding `int64_t` bits, class `integer64`;
-  - `"integer"`: integer, `NA` for values outside the 32-bit range, with one warning per column from `dbFetch()`;
+  - `"integer"`: integer, `NA` for values outside the 32-bit range, with one warning per column from `dbFetch()` (new mapping only);
   - `"numeric"`: double, like the default;
   - `"character"`: character, the text as delivered.
 - The `bigint` value is fixed per connection, so a column's type never changes between `dbFetch()` calls of one result.
@@ -508,7 +541,10 @@ All of these are expectations to be checked by the benchmarks.
   - columns stay valid after `dbClearResult()`, `dbDisconnect()`, and `gc()`, including under `gctorture()` for a small result;
   - `saveRDS()` in one process and `readRDS()` in a fresh `callr` process without RPostgres loaded;
   - `n = 0`, `n = 1`, `n = 5` repeated, `n = Inf`, all-`NULL` columns, zero-column statements;
-  - warnings for `int8` precision loss and `bigint = "integer"` overflow come from `dbFetch()`, also under `options(warn = 2)`;
+  - with `type_mapping = "v2"`, warnings for `int8` precision loss and `bigint = "integer"` overflow come from `dbFetch()`,
+    also under `options(warn = 2)`; with `"legacy"`, there are none, as today;
+  - `anyNA()` is `TRUE` for a column holding `'NaN'::float8`, for `bigint = "integer"` overflow, and for SQL `NULL`,
+    and `FALSE` for a column without any of them;
   - parameter groups with `dbBind()`, multi-statement `immediate = TRUE`;
   - `dbBind()` with several groups on a query whose result uses a type created after `dbConnect()`,
     which exercises the catalog lookup and the re-prepared unnamed statement;
@@ -546,7 +582,8 @@ Later phases add new files instead of editing these where possible.
   - The chunk owner with R-owned blocks, the ALTREP sink, the view, and the integer, real, and logical classes
     for `int2`, `int4`, `oid`, `int8`, `float4`, `float8`, `numeric`, `bool`;
     all other columns are materialized eagerly from the chunk at freeze time with the phase 1 parsers.
-  - The `altrep` switch (with `type_mapping = "legacy"` only), `bigint` handled in C++, freeze-time `int8` checks.
+  - The `altrep` switch (with `type_mapping = "legacy"` only), `bigint` handled in C++, copy-time `No_NA` and `int8` checks.
+  - Phases 2 to 4 keep R's `finalize_types()` on the `conn@typnames` snapshot until phase 5.
   - Adds `src/PqChunk.cpp/.h`, `src/PqAltrep.cpp/.h`, `src/PqAltrepSink.cpp/.h`;
     touches `src/result.cpp`, `src/cpp11.cpp` and `R/cpp11.R` (generated), `R/dbConnect_PqDriver.R`, `R/PqConnection.R`,
     `R/dbFetch_PqResult.R`, `R/dbSendQuery_PqConnection.R`, `DESCRIPTION`.
@@ -558,18 +595,22 @@ Later phases add new files instead of editing these where possible.
   - Touches `src/PqAltrep.cpp`, `src/PqAltrepSink.cpp`, `R/PqResult.R`.
 - Phase 5: type cache and resolution.
   - The C++ type cache, refresh on miss with re-preparing the unnamed statement (#509), deferred refresh for `immediate = TRUE`,
-    domains, types from the execution result (#539, #526).
-  - Touches `src/DbConnection.cpp/.h`, `src/connection.cpp`, `src/PqResultImpl.cpp/.h` (cache and prepare only),
-    `R/dbConnect_PqDriver.R`, `R/PqResult.R`, `R/dbColumnInfo_PqResult.R`.
+    types from the execution result (#539, #526), which needs `_cache::set()` to re-fill from the first execution result.
+  - Scope on the default path (`altrep = FALSE`) follows open question 13.
+  - Touches `src/DbConnection.cpp/.h`, `src/connection.cpp`, `src/PqResultImpl.cpp/.h` (cache, prepare, and `fetch_into()`),
+    `src/PqRowSink.h` (if the `begin()` signature proposed on #638 is not in place yet),
+    `R/dbConnect_PqDriver.R`, `R/PqResult.R`, `R/dbColumnInfo_PqResult.R`, `NEWS.md`.
 - Phase 6: the new type mapping and exciting types.
   - `type_mapping = "v2"`; `bytea` and unknown types as lazy lists on R ≥ 4.3.0;
     the `pq_vctr` class family, `pq_text()`, `pq_raw()`, `pq_type()`, `pq_convert()` and its methods,
     `pq_as_integer64()`; conditional vctrs methods; documentation.
   - Adds `R/pq_vctr.R`, `R/pq_convert.R`; touches `src/PqAltrep.cpp`, `src/PqAltrepSink.cpp`, `NAMESPACE`, `DESCRIPTION`.
 - Phase 7: chunked rows mode.
-  - Build-time detection, the fixed chunk size, the carry-over, the `append()` extension agreed with the Arrow effort,
+  - Build-time detection, the fixed chunk size, the amended `append(res, first_row, n_rows)` contract agreed with the Arrow effort,
+    with `fetch_into()` owning partly consumed results; the legacy and ALTREP sinks adapted;
     the benchmark script, and a CI job with libpq ≥ 17; `configure` requires libpq 9.2.
-  - Touches `configure`, `configure.win`, `src/Makevars.in`, `src/Makevars.win`, `src/PqRowSink.h`, `src/PqResultImpl.cpp/.h`.
+  - Touches `configure`, `configure.win`, `src/Makevars.in`, `src/Makevars.win`, `src/PqRowSink.h`, `src/PqResultImpl.cpp/.h`,
+    `src/PqDataFrame.cpp/.h`, `src/PqAltrepSink.cpp`.
 - Phase 8: default switch.
   - Flip the defaults after a reverse dependency check, deprecate the legacy mode, and update `NEWS.md`.
   - Removing `DbDataFrame`, `DbColumn*`, and `PqColumnDataSource*` is a separate decision after a release cycle.
@@ -625,12 +666,14 @@ Each question lists the alternatives, the recommended one first, and says where 
      This departs from the request only in that list columns are not lazy on old R.
    - R ≥ 4.3.0, which makes every column type lazy and removes the fallback code.
    - Keep R ≥ 3.1.0 and compile the ALTREP code only on R ≥ 3.5.0, keeping the legacy path for older R.
+     This departs from the request on R < 3.5.0, where no column is ALTREP.
 4. How is `numeric` (decimal) represented?
    - (recommended) Double, as today; exact values are available with `pq_text()` while the column is an RPostgres ALTREP vector.
      This follows "whatever type is necessary to fit" only approximately, because doubles do not fit every decimal exactly.
    - Use `PQfmod()`: integer for `numeric(p, 0)` with `p <= 9`, double otherwise; this changes the type of existing columns.
    - An exciting type with class `pq_numeric` over double storage; risky because arithmetic keeps the class.
    - Character, always exact, but breaks most existing code.
+     This departs from the request, which asks for numbers to be stored as numbers.
 5. Is ALTREP opt-in first or the default right away?
    - (recommended) Opt-in through a connection argument `dbConnect(altrep = TRUE)`, also settable with an option,
      for phases 2 to 7, then the default in phase 8, after a reverse dependency check.
@@ -646,8 +689,8 @@ Each question lists the alternatives, the recommended one first, and says where 
      Simpler for users, but identity tests are impossible and every ALTREP bug looks like a type change.
    - New mapping independent of ALTREP and on by default immediately; this is a breaking change outside the scope of the request.
 7. How does R's garbage collector see chunk memory?
-   - (recommended) All bulk chunk memory (blocks and indices) lives in `RAWSXP` vectors owned by one R list,
-     held in the protected slot of every view's external pointer.
+   - (recommended) All chunk memory (blocks, indices, metadata) lives in R vectors owned by one R list,
+     referenced from the `data1` view of every column; no external pointer or C finalizer is needed.
      R counts it toward its heap, so a loop of large queries triggers collections and memory stays bounded;
      an interrupted fetch leaves only collectable R objects.
    - `malloc()`-ed buffers behind an external pointer, which are invisible to the collector;
@@ -655,16 +698,16 @@ Each question lists the alternatives, the recommended one first, and says where 
      A heuristic `R_gc()` call after large fetches would mitigate it at a cost in time.
    - Keep the `PGresult`s themselves (only viable in chunked rows mode), with the same visibility problem as `malloc()`.
 8. Does the chunk copy cell bytes or keep `PGresult`s?
-   - (recommended) Copy into R-owned blocks and clear each `PGresult` right after `append()`; required for single-row mode,
-     consistent with the sink contract (the sink never owns the `PGresult`), and visible to the garbage collector.
+   - (recommended) Copy into R-owned blocks; the sink never keeps a `PGresult`.
+     Required for single-row mode, consistent with the sink contract, and visible to the garbage collector.
+     In chunked rows mode only `fetch_into()` keeps the one partly consumed `PGresult` (see "Draining libpq").
      It departs from the wording "holds whatever libpq returns" only in that the bytes are held in a copy.
    - Keep `PGresult`s when chunked rows mode is available and copy only in single-row mode, avoiding one copy on libpq ≥ 17;
      this needs a change of the sink contract.
 9. Which storage do user-defined types get, so that it does not change once an `immediate = TRUE` type is resolved?
    - (recommended) Storage depends on the OID only: every user-defined OID gets character storage with the `pq_vctr` classes,
      resolved or not; resolution only adds `pq_<typname>` and `pq_<kind>`.
-     A domain over a built-in type gets the base type's storage only when resolved,
-     so an unresolved domain is character the first time.
+     Domains are not affected, because the server reports their base type.
      This departs from the request in that unknown user-defined types are character, not blobs;
      blobs remain for `bytea` and for built-in types without a mapping.
    - Same rule, with blob storage for every user-defined OID.
@@ -693,3 +736,11 @@ Each question lists the alternatives, the recommended one first, and says where 
       prints well, and works with vctrs.
     - A plain list of raw vectors with only the `pq_vctr` classes, which avoids depending on blob's internals for ALTREP lists.
     - Character storage of the text output for unknown types, as today; this departs from the request.
+13. Do the C++ type cache and the refresh on a miss (phase 5) also apply to the default path, `altrep = FALSE`?
+    - (recommended) Yes: fix #509 on the default path deliberately in phase 5, with a `NEWS.md` entry.
+      Legacy users see `pq_<typname>` instead of `pq_NA` for types created after `dbConnect()`,
+      and only a cache miss costs the extra round trips of open question 10.
+      This goes beyond the request, which is about the ALTREP path, and changes classes on the default path.
+    - No: gate the refresh and the C++ lookup on `altrep = TRUE`, and keep the legacy path on the `conn@typnames` snapshot.
+      The default path stays exactly as today, including the `pq_NA` bug, until the default switch in phase 8.
+      This follows the request's scope strictly, at the cost of two code paths for type lookup.
