@@ -43,7 +43,6 @@ add_library(RPostgres
   encode.h
   encrypt.cpp
   integer64.h
-  logging.cpp
   pch.h
   result.cpp
 )
