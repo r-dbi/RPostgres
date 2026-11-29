@@ -2,6 +2,7 @@
 #include "DbConnection.h"
 #include "encode.h"
 #include "DbResult.h"
+#include "DeferredWarnings.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -64,13 +65,9 @@ void DbConnection::set_current_result(const DbResult* pResult) {
 
   // try to clean up remnants of any previous queries.
   // (even if (the new) pResult is NULL, we should try to reset the back-end.)
+  // result_create() warns about cancelling the previous query
+  // before any C++ work starts.
   if (pCurrentResult_ != NULL) {
-    if (pResult != NULL) {
-      cpp11::warning(
-        std::string("Closing open result set, cancelling previous query")
-      );
-    }
-
     cleanup_query();
   }
 
@@ -106,7 +103,7 @@ void DbConnection::cancel_query() {
   // PQcancel() actually issues the cancel command to the backend.
   char errbuf[256];
   if (!PQcancel(cancel, errbuf, sizeof(errbuf))) {
-    cpp11::warning("%s", errbuf);
+    defer_warning(errbuf);
   }
 
   // free up the data structure allocated by PQgetCancel().
