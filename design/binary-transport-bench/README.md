@@ -126,8 +126,8 @@ Binary/text ratio of the median time (below 1 means binary is faster):
 
 ## Reading
 
-- The fetch loop costs about 200 ns per row in either format (int4, date, bool hardly move),
-  because RPostgres fetches in single-row mode and pays for one `PGresult` per row.
+- The fetch loop costs about 200 ns per row in either format (int4, date, bool hardly move).
+  The hypothesis, not profiled, is that single-row mode's one `PGresult` per row dominates.
   Decoding is a small share of the total, so binary saves at most about a third even where the text parser is expensive.
 - Binary helps most where text parsing is expensive: timestamptz (0.6–0.7), float8 (0.65–0.85), bytea (0.67–0.83, half the bytes and no unescaping),
   int8 (0.8, no `boost::lexical_cast`), and the wide mixed table (0.72–0.81).

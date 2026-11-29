@@ -49,10 +49,14 @@ Binary is decided per execution, before it is sent, from the column description:
 - The rule is "every OID has a binary decoder", not "every OID is known":
   a type that #632's new mapping knows, such as an enum with character storage, still forces text until it has a binary decoder.
 
-The fallback keeps every type without a binary decoder on its existing text path,
-so a type is moved to binary only once its binary decoder reproduces today's R value.
+The fallback keeps every type without a binary decoder on its existing text path.
+A type is binary-eligible only once its binary decoder reproduces today's R value,
+or the differences are listed under "Behavior changes" and accepted (`float4`, open question 4).
 Unknown and user-defined types (enums, composites, arrays, extension types such as PostGIS `geometry`) stay text
 and keep their `pq_<typname>` character columns.
+Domains need no special case: the server describes a domain column by its base type
+(`SendRowDescriptionMessage()` in `printtup.c`, as #632 notes), so a domain over an eligible type is binary.
+Eligibility checks exact built-in OIDs, so a user-defined type that shares a built-in's name is never eligible.
 With the new type mapping of #632, binary representations of such types could later be exposed as blobs through `pq_raw()`.
 
 ### Decoders
@@ -63,7 +67,9 @@ The layouts follow the server's `*_send()` functions.
 
 - `bool`: one byte.
 - `int2`, `int4`: 2 and 4 bytes, both `DT_INT`; told apart by `PQgetlength()` or the OID.
-- `oid`: unsigned 4 bytes; cast to `int` it wraps exactly as `atoi()` does today (see open question 6).
+- `oid`: unsigned 4 bytes.
+  Today's `atoi()` wraps above 2^31 - 1 with glibc but saturates at `INT_MAX` on Windows,
+  so no single binary decoder reproduces both; `oid` is not binary-eligible until it is fixed on both paths (open question 6).
 - `int8`: 8 bytes into `integer64`.
 - `float4`, `float8`: IEEE 754, 4 or 8 bytes (see "Behavior changes" for `float4`).
 - `numeric`: `ndigits`, `weight`, `sign`, `dscale`, then base-10000 digits.
@@ -71,8 +77,9 @@ The layouts follow the server's `*_send()` functions.
   To stay bit-identical to today's `atof()`, the decoder writes the decimal digits and calls `strtod()` (see open question 7).
 - `text`, `varchar`, `bpchar`, `name`, `unknown`, `json`: the text itself, in the client encoding, as in text format.
 - `jsonb`: a version byte (1), then the text that `jsonb_out()` would give.
-- `"char"` (OID 18): one byte; the decoder reproduces `charout()`,
-  which since PostgreSQL 15 escapes bytes above 127 as `\ooo` and before that sent the byte as is, so it needs the server version.
+- `"char"` (OID 18): one byte; the decoder reproduces `charout()` of PostgreSQL 15 and later, which escapes bytes above 127 as `\ooo`.
+  Before 15, `charout()` sent the byte as is, converted from the server encoding, while `charsend()` sends it unconverted,
+  so `"char"` is binary-eligible only on servers from version 15.
 - `bytea`: the raw bytes; no `PQunescapeBytea()` and no hex decoding.
 - `void`: zero bytes, still `NULL` in the blob column.
 - `uuid`: 16 bytes, formatted as lowercase `8-4-4-4-12` hex like `uuid_out()`.
@@ -90,7 +97,7 @@ Not binary-eligible in this design, so a result with such a column stays text:
 - `money`: its binary form is an `int64` count of minor units, and the client still needs the number of fractional digits of `lc_monetary`,
   which the server does not report (open question 3).
 - `interval`: today's R value is the server's text, which follows `IntervalStyle`; reproducing it from binary means reimplementing `interval_out()`.
-- `xml`: `xml_send()` may add an encoding declaration that the text output does not have.
+- `xml`: its send function handles encoding differently from its text output (details unverified), and it is rare in results.
 - Arrays, ranges, composites, network types, `tsvector`, enums, extension types, and every other OID not listed above.
 
 ### Where the decoders live
@@ -121,13 +128,21 @@ but they require the client to know each parameter's type, which today the serve
 - Redshift is based on an old PostgreSQL release and documents only a subset of the protocol.
   Whether it returns binary results for every eligible type, `numeric` in particular, is not verified (no Redshift cluster was available).
 - Other servers that speak the protocol (CockroachDB, YugabyteDB, Materialize, and others) vary in their binary support.
+- Redshift reached through `Postgres()` and the other servers report a `server_version` that is not a plain PostgreSQL version
+  (Redshift `8.0.2`, YugabyteDB `11.2-YB-...`) or one that predates the binary layouts relied on here.
 - A connection argument controls the format (open question 1).
-  `Redshift()` connections default to text.
+  The recommended default is binary only for servers whose `server_version` is a plain PostgreSQL version 10 or later
+  and that do not announce another product in their parameter status (such as CockroachDB's `crdb_version`, to be verified), and text otherwise;
+  `Redshift()` connections always default to text.
+  The detection needs no round trip, since `PQserverVersion()` and `PQparameterStatus()` are filled at connection time.
 
 ### Behavior changes users would see
 
 The fallback limits changes to eligible types.
-The prototype's differential check found these, and no others, across edge values and 1e5 random values per type (see "Benchmark").
+The prototype's differential check found these on PostgreSQL 16 with UTF-8,
+across edge values for every eligible type and 1e5 random values for `float4`, `float8`, `numeric`, and `timestamptz` (see "Benchmark").
+Version-dependent paths (`float8` before 12, `"char"` before 15, `numeric` infinities before 14) were not run;
+phase 2 adds a server version matrix.
 
 - `float4`: PostgreSQL 12 and later send the shortest decimal that round-trips the `float4`, such as `0.1`,
   which `atof()` reads as the double nearest to 0.1.
@@ -137,10 +152,13 @@ The prototype's differential check found these, and no others, across edge value
   so values lose precision today; binary is exact.
 - `date`, `timestamp`, `timestamptz`: `infinity`, BC dates, and years beyond 9999 become correct in binary,
   independently of #660.
-  For `timestamp` without time zone, `fix_timezone()` (`lubridate::force_tz()`) then turns `Inf` into `NA`, on either path.
+- `timestamp` without time zone, `infinity`: binary decodes `Inf`, but `fix_timezone()` (`lubridate::force_tz()`) turns it into `NA`.
+  `main`'s text path returns garbage instead, and with #660 it also ends in `NA`.
+  Keeping `Inf` needs a change in `fix_timezone()`, which phase 2 makes for both paths.
 - `timestamptz` in a session time zone whose UTC offset has seconds, such as local mean time before about 1900:
   `main`'s text parser ignores the seconds of the offset, so text is off by up to 59 seconds; binary is correct, as is text with #660.
-- `timestamptz` in a session time zone with a nonzero offset: rare last-bit differences (at most one ulp, 7 of 1e5 values under `Asia/Kolkata`),
+- `timestamptz` in a session time zone with a nonzero offset: rare rounding differences of up to about 1e-12 seconds absolute
+  (one ulp of the local seconds, 7 of 1e5 values under `Asia/Kolkata`),
   because text adds the fraction before subtracting the offset; none in UTC, the default.
 - `bytea`: identical values, without the hex escape and unescape.
 - `timestamptz` no longer depends on the session's `TimeZone` or `DateStyle` for parsing;
@@ -157,14 +175,16 @@ Measured with PostgreSQL 16.15 and libpq 16.15 on the same machine over TCP, R 4
 - Binary is faster where text parsing is expensive:
   `timestamptz` 0.58 to 0.85 of the text time, `float8` 0.65 to 0.89, `bytea` 0.67 to 0.83, `int8` about 0.8 from 1e4 rows,
   and a wide table of 20 mixed columns 0.72 to 0.81.
-- It makes no difference for `int4`, `date`, `bool`, and text, and is slightly slower for `numeric` (1.05) and `uuid` (up to 1.2),
-  whose decoders build the string that text format delivers ready-made.
+- For `int4`, `date`, `bool`, text, `numeric` (1.05), and `uuid` (up to 1.2), the ratios lie within the run-to-run noise of about 10%,
+  so no difference can be claimed; `numeric` and `uuid` decoders build the string that text format delivers ready-made.
+  Text and binary iterations were not interleaved, and 1e6 rows rest on 5 iterations, so only the effects above are outside the noise.
   Accumulating `numeric` digits directly into a double gives 0.71 to 0.88, at the cost of last-bit differences (open question 7).
-- The fetch loop costs about 200 ns per row in either format,
-  because single-row mode allocates one `PGresult` per row; this caps what binary can save.
+- The whole `int4` fetch costs about 200 ns per row in either format.
+  The hypothesis, not yet profiled, is that single-row mode's one `PGresult` per row dominates; this would cap what binary can save.
   Chunked rows mode (libpq 17, phase 7 of #632) and the ALTREP chunk remove most of that overhead,
   after which decoding is a larger share and binary gains more.
-- Memory allocation is the same in both formats, since the R vectors are the same.
+- R-side memory allocation (`mem_alloc`) is the same in both formats, since the R vectors are the same; libpq's own allocations were not measured.
+  On the wire, binary is smaller for most types but larger for `numeric(12,2)` (15.8 versus 11.9 bytes per value).
 - The test suite passes in binary mode except one `float4` expectation in `test-dbWriteTable.R` (open question 4).
 
 ## Relation to other work
@@ -187,7 +207,9 @@ Each phase is one pull request.
    This phase starts after #659 and #660 merge, so it carries their parsers instead of racing them.
 2. The binary switch: eligibility check after `PQdescribePrepared()`, `resultFormat = 1`, `PQfformat()`-driven decoding,
    the `formats` argument of the row sink's `begin()`, the connection argument,
-   and the differential tests that run the whole suite in both formats.
+   the server detection of open question 1, `Inf` for infinite `timestamp` values in `fix_timezone()`,
+   and the differential tests that run the whole suite in both formats, including a check that the format stays constant across `dbBind()` groups,
+   on a matrix of server versions (for example 11, 13, 14, 16, 17).
 3. Optional: binary decoders for more types (`money`, `interval`), depending on open questions 3 and 4.
 
 ## Open questions
