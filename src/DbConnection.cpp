@@ -152,8 +152,8 @@ void DbConnection::copy_data(std::string sql, cpp11::list df) {
 
   PGresult* pInit = PQexec(pConn_, sql.c_str());
   if (PQresultStatus(pInit) != PGRES_COPY_IN) {
-    PQclear(pInit);
-    conn_stop("Failed to initialise COPY");
+    // result_stop() takes ownership of `pInit` (extracts fields, clears).
+    result_stop(pInit, "Failed to initialise COPY", pConn_);
   }
   PQclear(pInit);
 

@@ -63,7 +63,11 @@ public:
   // Raises a classed RPostgres_error condition carrying the SQLSTATE and other
   // libpq diagnostic fields. Takes ownership of `res`: it is PQcleared here
   // after the fields have been extracted. `res` may be NULL (no result).
-  static void result_stop(PGresult* res, const char* msg, PGconn* conn);
+  [[noreturn]] static void result_stop(
+    PGresult* res,
+    const char* msg,
+    PGconn* conn
+  );
 
   void cleanup_query();
   static void finish_query(PGconn* pConn);
