@@ -26,7 +26,7 @@ Imports:
     hms (>= 1.0.0),
     lubridate,
     methods,
-    rlang,
+    rlang (>= 1.0.0),
     withr
 Suggests: 
     callr,

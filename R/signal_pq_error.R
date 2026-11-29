@@ -1,21 +1,37 @@
 #' RPostgres error conditions
 #'
 #' @description
-#' When a server-side error occurs, RPostgres raises a classed [rlang::abort()]
-#' condition that carries PostgreSQL's `SQLSTATE` code and the diagnostic fields
-#' reported by `libpq`. The class vector of the condition is
-#' `c("RPostgres_error_<SQLSTATE>", "RPostgres_error", "rlang_error", "error",
-#' "condition")`, so handlers can dispatch on a specific code or on all RPostgres
-#' errors.
+#' When the server reports an error,
+#' RPostgres raises an [rlang::abort()] condition
+#' that carries PostgreSQL's `SQLSTATE` code
+#' and the other diagnostic fields reported by libpq.
+#' The class vector of the condition is
+#' `c("RPostgres_error_<SQLSTATE>", "RPostgres_error", "rlang_error", "error", "condition")`,
+#' so handlers can dispatch on a specific code or on all RPostgres errors.
+#' Branch on the code rather than on the message,
+#' which the server may translate according to its `lc_messages` setting.
 #'
-#' The following fields are attached to the condition object (any of them may be
-#' `NULL` if `libpq` did not supply a value): `sqlstate`, `hint`, `detail`,
-#' `context`, `table`, `column`, `datatype`, `constraint`, and `schema`. They map
-#' to the corresponding `PG_DIAG_*` fields reported by libpq's
-#' `PQresultErrorField()`.
+#' @details
+#' An error raised while a statement runs is raised against the DBI call that ran it,
+#' such as [DBI::dbSendQuery()], [DBI::dbFetch()], [DBI::dbBind()] or [DBI::dbAppendTable()].
+#' The message keeps its format:
+#' the step that failed, such as "Failed to fetch row", followed by the message libpq reports.
 #'
-#' Errors that are not associated with a server result (for example a lost
-#' connection) still carry the `RPostgres_error` class but have no `sqlstate`.
+#' # Fields
+#'
+#' The following fields are attached to the condition object,
+#' each `NULL` when libpq did not supply a value:
+#' `sqlstate`, `hint`, `detail`, `context`, `table`, `column`, `datatype`, `constraint`, and `schema`.
+#' They map to the corresponding `PG_DIAG_*` fields of libpq's `PQresultErrorField()`.
+#' See <https://www.postgresql.org/docs/current/errcodes-appendix.html> for the codes.
+#'
+#' # Errors without a code
+#'
+#' An error detected by libpq rather than reported by the server,
+#' such as a lost connection,
+#' still carries the `RPostgres_error` class but has no `sqlstate`.
+#' Errors raised by [DBI::dbConnect()] and by checks of the arguments in R or C++
+#' are ordinary errors without these classes and fields.
 #'
 #' @examples
 #' \dontrun{
@@ -36,13 +52,13 @@
 NULL
 
 # Build a classed rlang error carrying libpq diagnostic fields and signal it.
-# Called from C++ via cpp11::package("RPostgres")[["signal_pq_error"]].
+# Called from C++ by `DbConnection::result_stop()`.
 # `fields` is a named list; any element may be NULL (absent libpq field).
 #
-# The error is raised with `call = NULL` because, when invoked from C++, this
-# helper runs detached from the R call stack (cpp11 evaluates it in the global
-# environment). The user-facing call is restored by `rethrow()`, which wraps the
-# cpp11 entry points; see `R/rethrow.R`.
+# cpp11 evaluates this helper in the global environment,
+# so it runs detached from the caller's frames and cannot find the user-facing call.
+# The error is therefore raised with `call = NULL`,
+# and `rethrow()` around the C++ entry points fills in the call; see `R/rethrow.R`.
 signal_pq_error <- function(message, fields = list()) {
   sqlstate <- fields$sqlstate
 
@@ -54,7 +70,6 @@ signal_pq_error <- function(message, fields = list()) {
     "RPostgres_error"
   )
 
-  # NULL fields are dropped by rlang::abort().
   rlang::abort(
     message,
     class = classes,

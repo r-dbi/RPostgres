@@ -4,21 +4,38 @@
 \alias{RPostgres-conditions}
 \title{RPostgres error conditions}
 \description{
-When a server-side error occurs, RPostgres raises a classed \code{\link[rlang:abort]{rlang::abort()}}
-condition that carries PostgreSQL's \code{SQLSTATE} code and the diagnostic fields
-reported by \code{libpq}. The class vector of the condition is
-\code{c("RPostgres_error_<SQLSTATE>", "RPostgres_error", "rlang_error", "error", "condition")}, so handlers can dispatch on a specific code or on all RPostgres
-errors.
-
-The following fields are attached to the condition object (any of them may be
-\code{NULL} if \code{libpq} did not supply a value): \code{sqlstate}, \code{hint}, \code{detail},
-\code{context}, \code{table}, \code{column}, \code{datatype}, \code{constraint}, and \code{schema}. They map
-to the corresponding \verb{PG_DIAG_*} fields reported by libpq's
-\code{PQresultErrorField()}.
-
-Errors that are not associated with a server result (for example a lost
-connection) still carry the \code{RPostgres_error} class but have no \code{sqlstate}.
+When the server reports an error,
+RPostgres raises an \code{\link[rlang:abort]{rlang::abort()}} condition
+that carries PostgreSQL's \code{SQLSTATE} code
+and the other diagnostic fields reported by libpq.
+The class vector of the condition is
+\code{c("RPostgres_error_<SQLSTATE>", "RPostgres_error", "rlang_error", "error", "condition")},
+so handlers can dispatch on a specific code or on all RPostgres errors.
+Branch on the code rather than on the message,
+which the server may translate according to its \code{lc_messages} setting.
 }
+\details{
+An error raised while a statement runs is raised against the DBI call that ran it,
+such as \code{\link[DBI:dbSendQuery]{DBI::dbSendQuery()}}, \code{\link[DBI:dbFetch]{DBI::dbFetch()}}, \code{\link[DBI:dbBind]{DBI::dbBind()}} or \code{\link[DBI:dbAppendTable]{DBI::dbAppendTable()}}.
+The message keeps its format:
+the step that failed, such as "Failed to fetch row", followed by the message libpq reports.
+}
+\section{Fields}{
+The following fields are attached to the condition object,
+each \code{NULL} when libpq did not supply a value:
+\code{sqlstate}, \code{hint}, \code{detail}, \code{context}, \code{table}, \code{column}, \code{datatype}, \code{constraint}, and \code{schema}.
+They map to the corresponding \verb{PG_DIAG_*} fields of libpq's \code{PQresultErrorField()}.
+See \url{https://www.postgresql.org/docs/current/errcodes-appendix.html} for the codes.
+}
+
+\section{Errors without a code}{
+An error detected by libpq rather than reported by the server,
+such as a lost connection,
+still carries the \code{RPostgres_error} class but has no \code{sqlstate}.
+Errors raised by \code{\link[DBI:dbConnect]{DBI::dbConnect()}} and by checks of the arguments in R or C++
+are ordinary errors without these classes and fields.
+}
+
 \examples{
 \dontrun{
 # Dispatch on a specific SQLSTATE
