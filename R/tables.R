@@ -11,7 +11,7 @@
 #' To list the tables in one schema, call [dbListObjects()] with `prefix = Id(schema = "my_schema")`,
 #' and check for one table with `dbExistsTable(conn, Id(schema = "my_schema", table = "my_table"))`.
 #'
-#' [dbListTables()] lists the tables in all schemas on the search path, including temporary tables,
+#' [dbListTables()] lists the tables in all schemas on the search path (except `pg_catalog`), including temporary tables,
 #' and unqualified table names are looked up there.
 #' To change the search path of a connection,
 #' pass the libpq parameter `options` to [dbConnect()], e.g. `options = "-c search_path=my_schema,public"`.
@@ -19,8 +19,8 @@
 #' A schema that does not exist is skipped silently.
 #' A schema name that needs quoting goes in double quotes,
 #' as [dbQuoteIdentifier()] returns it, with any space escaped by a backslash.
-#' Not every PostgreSQL-compatible server accepts `options`;
-#' `dbExecute(conn, "SET search_path TO my_schema, public")` changes the search path of an open connection instead.
+#' Servers that reject the libpq `options` parameter (for example some connection poolers)
+#' need `dbExecute(conn, "SET search_path TO my_schema, public")` on the open connection instead.
 #' The examples below show both ways to list the tables in a schema.
 #'
 #' To specify the tablespace, use

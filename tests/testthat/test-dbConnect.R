@@ -73,6 +73,12 @@ test_that("tables in a schema are listed by prefix and via search_path", {
   con2 <- postgresDefault(options = paste0("-c search_path=", quoted_schema))
   withr::defer(dbDisconnect(con2))
   expect_equal(dbListTables(con2), "schema_demo")
+
+  con3 <- postgresDefault(
+    options = paste0("-c search_path=", quoted_schema, ",public")
+  )
+  withr::defer(dbDisconnect(con3))
+  expect_true("schema_demo" %in% dbListTables(con3))
 })
 
 test_that("error if passing unkown parameters", {

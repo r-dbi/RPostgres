@@ -133,7 +133,7 @@ to specify the schema or catalog, e.g.
 To list the tables in one schema, call \code{\link[DBI:dbListObjects]{dbListObjects()}} with \code{prefix = Id(schema = "my_schema")},
 and check for one table with \code{dbExistsTable(conn, Id(schema = "my_schema", table = "my_table"))}.
 
-\code{\link[DBI:dbListTables]{dbListTables()}} lists the tables in all schemas on the search path, including temporary tables,
+\code{\link[DBI:dbListTables]{dbListTables()}} lists the tables in all schemas on the search path (except \code{pg_catalog}), including temporary tables,
 and unqualified table names are looked up there.
 To change the search path of a connection,
 pass the libpq parameter \code{options} to \code{\link[DBI:dbConnect]{dbConnect()}}, e.g. \code{options = "-c search_path=my_schema,public"}.
@@ -141,8 +141,8 @@ This replaces the default search path, so list \code{public} too to keep seeing 
 A schema that does not exist is skipped silently.
 A schema name that needs quoting goes in double quotes,
 as \code{\link[DBI:dbQuoteIdentifier]{dbQuoteIdentifier()}} returns it, with any space escaped by a backslash.
-Not every PostgreSQL-compatible server accepts \code{options};
-\code{dbExecute(conn, "SET search_path TO my_schema, public")} changes the search path of an open connection instead.
+Servers that reject the libpq \code{options} parameter (for example some connection poolers)
+need \code{dbExecute(conn, "SET search_path TO my_schema, public")} on the open connection instead.
 The examples below show both ways to list the tables in a schema.
 
 To specify the tablespace, use
