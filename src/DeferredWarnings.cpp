@@ -3,8 +3,12 @@
 
 // R calls into the library from its main thread only.
 static std::vector<std::string> deferred_warnings;
+static int suppress_depth = 0;
 
 void defer_warning(const std::string& msg) {
+  if (suppress_depth > 0) {
+    return;
+  }
   deferred_warnings.push_back(msg);
 }
 
@@ -21,4 +25,12 @@ void raise_deferred_warnings() {
   for (const auto& msg : warnings) {
     cpp11::warning("%s", msg.c_str());
   }
+}
+
+DeferredWarningsSuppressor::DeferredWarningsSuppressor() {
+  ++suppress_depth;
+}
+
+DeferredWarningsSuppressor::~DeferredWarningsSuppressor() {
+  --suppress_depth;
 }

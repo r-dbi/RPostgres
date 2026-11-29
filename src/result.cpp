@@ -41,6 +41,11 @@ cpp11::external_pointer<DbResult> result_create(
 [[cpp11::register]]
 void result_release(cpp11::external_pointer<DbResult> res) {
   clear_deferred_warnings();
+  DbResult* pRes = res.get();
+  if (pRes != NULL) {
+    // Outside the destructor, which drops warnings
+    pRes->deactivate();
+  }
   res.reset();
   raise_deferred_warnings();
 }

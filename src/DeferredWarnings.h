@@ -23,4 +23,14 @@ void clear_deferred_warnings();
 // the first warning becomes an error that unwinds the caller.
 void raise_deferred_warnings();
 
+// While an instance lives, defer_warning() drops its warning.
+// Destructors that may run during garbage collection create one,
+// so that a collection inside another call does not queue a warning
+// that would then surface in that unrelated call.
+class DeferredWarningsSuppressor {
+public:
+  DeferredWarningsSuppressor();
+  ~DeferredWarningsSuppressor();
+};
+
 #endif

@@ -123,6 +123,8 @@ test_that("cancelling the previous query still warns", {
   expect_equal(dbFetch(rs2)$a, 2L)
 })
 
+# Not a regression test: this warning was already signaled before any C++ work.
+# It guards the order of the checks in result_create().
 test_that("a warning turned into an error keeps the previous result (#668)", {
   conn <- postgresDefault()
   on.exit(dbDisconnect(conn), add = TRUE)
@@ -151,4 +153,58 @@ test_that("dbDisconnect() with an open result still warns", {
     fixed = TRUE
   )
   expect_false(dbIsValid(conn))
+})
+
+test_that("dbClearResult() from a handler for the warning in dbDisconnect() works (#668)", {
+  conn <- postgresDefault()
+
+  rs <- dbSendQuery(conn, "SELECT generate_series(1, 3) AS a")
+  messages <- character()
+  withCallingHandlers(
+    dbDisconnect(conn),
+    warning = function(w) {
+      messages <<- c(messages, conditionMessage(w))
+      dbClearResult(rs)
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_match(messages, "There is a result object still in use.", fixed = TRUE)
+  expect_false(dbIsValid(conn))
+  expect_false(dbIsValid(rs))
+})
+
+test_that("dbDisconnect() from a handler for the warning in dbDisconnect() works (#668)", {
+  conn <- postgresDefault()
+
+  rs <- dbSendQuery(conn, "SELECT generate_series(1, 3) AS a")
+  messages <- character()
+  withCallingHandlers(
+    dbDisconnect(conn),
+    warning = function(w) {
+      messages <<- c(messages, conditionMessage(w))
+      # Already released when the warning is signaled
+      expect_warning(dbDisconnect(conn), "Already disconnected")
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_match(
+    messages,
+    "There is a result object still in use.",
+    fixed = TRUE
+  )
+  expect_false(dbIsValid(conn))
+})
+
+# A sanity check: PQcancel() does not fail here, so nothing is queued either way
+test_that("a garbage-collected result leaves no warning for later calls (#668)", {
+  conn <- postgresDefault()
+  on.exit(dbDisconnect(conn), add = TRUE)
+
+  local({
+    rs <- dbSendQuery(conn, "SELECT generate_series(1, 3) AS a")
+    NULL
+  })
+  invisible(gc())
+  expect_no_warning(res <- dbGetQuery(conn, "SELECT 1 AS a"))
+  expect_equal(res$a, 1L)
 })
