@@ -159,7 +159,29 @@ Pass an identifier created with
 [`Id()`](https://dbi.r-dbi.org/reference/Id.html) as the `name` argument
 to specify the schema or catalog, e.g.
 `name = Id(catalog = "my_catalog", schema = "my_schema", table = "my_table")`
-. To specify the tablespace, use
+. To list the tables in one schema, call
+[`dbListObjects()`](https://dbi.r-dbi.org/reference/dbListObjects.html)
+with `prefix = Id(schema = "my_schema")`, and check for one table with
+`dbExistsTable(conn, Id(schema = "my_schema", table = "my_table"))`.
+
+[`dbListTables()`](https://dbi.r-dbi.org/reference/dbListTables.html)
+lists the tables in all schemas on the search path (except
+`pg_catalog`), including temporary tables, and unqualified table names
+are looked up there. To change the search path of a connection, pass the
+libpq parameter `options` to
+[`dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html), e.g.
+`options = "-c search_path=my_schema,public"`. This replaces the default
+search path, so list `public` too to keep seeing the tables there. A
+schema that does not exist is skipped silently. A schema name that needs
+quoting goes in double quotes, as
+[`dbQuoteIdentifier()`](https://dbi.r-dbi.org/reference/dbQuoteIdentifier.html)
+returns it, with any space escaped by a backslash. Servers that reject
+the libpq `options` parameter (for example some connection poolers) need
+`dbExecute(conn, "SET search_path TO my_schema, public")` on the open
+connection instead. The examples below show both ways to list the tables
+in a schema.
+
+To specify the tablespace, use
 `dbExecute(conn, "SET default_tablespace TO my_tablespace")` before
 creating the table.
 
@@ -216,6 +238,33 @@ dbWriteTable(con, "mtcars2", mtcars[0, ], temporary = TRUE)
 dbReadTable(con, "mtcars2")
 #>  [1] mpg  cyl  disp hp   drat wt   qsec vs   am   gear carb
 #> <0 rows> (or 0-length row.names)
+
+# A schema with a unique name, removed at the end
+schema <- basename(tempfile("rpostgres_example_"))
+dbExecute(con, paste0("CREATE SCHEMA ", dbQuoteIdentifier(con, schema)))
+#> [1] 0
+table <- Id(schema = schema, table = "iris")
+dbWriteTable(con, table, iris[1:3, ])
+
+# List the tables in the schema, or check for one
+dbListObjects(con, Id(schema = schema))
+#>                                          table is_prefix
+#> 1 <Id> "rpostgres_example_3e554fb5feda"."iris"     FALSE
+dbExistsTable(con, table)
+#> [1] TRUE
+
+# Put the schema on the search path, keeping public
+con2 <- dbConnect(
+  RPostgres::Postgres(),
+  options = paste0("-c search_path=", dbQuoteIdentifier(con, schema), ",public")
+)
+dbListTables(con2)
+#> [1] "iris"
+dbDisconnect(con2)
+
+dbRemoveTable(con, table)
+dbExecute(con, paste0("DROP SCHEMA ", dbQuoteIdentifier(con, schema)))
+#> [1] 0
 
 dbDisconnect(con)
 ```

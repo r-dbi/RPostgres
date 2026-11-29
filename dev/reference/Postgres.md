@@ -109,6 +109,15 @@ dbDisconnect(conn, ...)
 
   Connection to disconnect.
 
+## Schemas
+
+To use the tables in a schema other than `public` without naming the
+schema, put it on the search path with the libpq parameter `options`,
+e.g. `options = "-c search_path=my_schema,public"`. See the "Schemas,
+catalogs, tablespaces" section in
+[postgres-tables](https://rpostgres.r-dbi.org/dev/reference/postgres-tables.md)
+for details and an example.
+
 ## Examples
 
 ``` r

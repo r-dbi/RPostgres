@@ -148,6 +148,15 @@ This setting does not change the time values returned, only their display.</p></
 <dd><p>Connection to disconnect.</p></dd>
 
 </dl></div>
+    <div class="section level2">
+    <h2 id="schemas">Schemas<a class="anchor" aria-label="anchor" href="#schemas"></a></h2>
+
+
+<p>To use the tables in a schema other than <code>public</code> without naming the schema,
+put it on the search path with the libpq parameter <code>options</code>,
+e.g. <code>options = "-c search_path=my_schema,public"</code>.
+See the "Schemas, catalogs, tablespaces" section in <a href="postgres-tables.html">postgres-tables</a> for details and an example.</p>
+    </div>
 
     <div class="section level2">
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
