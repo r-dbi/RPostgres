@@ -28,7 +28,15 @@ dbSendQuery_PqConnection <- function(
   )
 
   if (!is.null(params)) {
-    dbBind(rs, params)
+    # Do not leave an open result set behind if binding fails
+    on.exit(dbClearResult(rs))
+    # dbSendQueryArrow() and dbGetQueryArrow() pass a stream here unchanged
+    if (inherits(params, "nanoarrow_array_stream")) {
+      dbBindArrow(rs, params)
+    } else {
+      dbBind(rs, params)
+    }
+    on.exit(NULL)
   }
 
   rs
