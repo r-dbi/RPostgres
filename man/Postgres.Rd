@@ -95,6 +95,14 @@ or set the \code{PGHOST} environment variable, for instance in \verb{~/.Renviron
 See \code{\link[=postgresHasDefault]{postgresHasDefault()}} for checking whether the defaults lead to a working connection.
 }
 
+\section{Schemas}{
+
+To use the tables in a schema other than \code{public} without naming the schema,
+put it on the search path with the libpq parameter \code{options},
+e.g. \code{options = "-c search_path=my_schema,public"}.
+See the "Schemas, catalogs, tablespaces" section in \link{postgres-tables} for details and an example.
+}
+
 \examples{
 \dontshow{if (postgresHasDefault()) withAutoprint(\{ # examplesIf}
 library(DBI)

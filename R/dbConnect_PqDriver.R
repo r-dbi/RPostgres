@@ -56,6 +56,13 @@
 #' Pass the socket directory as `host`, for instance `host = "/var/run/postgresql"`,
 #' or set the `PGHOST` environment variable, for instance in `~/.Renviron`.
 #' See [postgresHasDefault()] for checking whether the defaults lead to a working connection.
+#'
+#' @section Schemas:
+#' To use the tables in a schema other than `public` without naming the schema,
+#' put it on the search path with the libpq parameter `options`,
+#' e.g. `options = "-c search_path=my_schema,public"`.
+#' See the "Schemas, catalogs, tablespaces" section in [postgres-tables] for details and an example.
+#'
 #' @rdname Postgres
 #' @examplesIf postgresHasDefault()
 #' library(DBI)
