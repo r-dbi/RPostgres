@@ -56,6 +56,9 @@ class PqResultImpl : boost::noncopyable, public PqResultSource {
   int group_, groups_;
   PGresult* pRes_;
 
+  // Prototype: result format (0 = text, 1 = binary) used for the last send
+  int result_format_;
+
 public:
   PqResultImpl(
     const DbConnectionPtr& pConn,
@@ -81,6 +84,8 @@ public:
 private:
   void set_params(const cpp11::list& params);
   bool bind_row();
+  int choose_result_format() const;
+  static bool is_binary_eligible_oid(const Oid oid, bool integer_datetimes);
   void after_bind(bool params_have_rows);
 
   cpp11::list fetch_rows(int n_max, int& n);

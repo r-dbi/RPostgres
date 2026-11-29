@@ -9,6 +9,7 @@ class PqColumnDataSourceFactory;
 class PqColumnDataSource : public DbColumnDataSource {
   PqResultSource* result_source;
   const DATA_TYPE dt;
+  const bool numeric_direct;
 
 public:
   PqColumnDataSource(
@@ -37,6 +38,15 @@ public:
 
 private:
   static double convert_datetime(const char* val);
+
+  // Prototype: binary result format
+  bool is_binary() const;
+  Oid get_oid() const;
+  int get_result_length() const;
+  static double convert_time_binary(int64_t usecs);
+  static double convert_datetime_binary(int64_t usecs);
+  static double convert_numeric_binary(const char* val, int len);
+  static double convert_numeric_binary_direct(const char* val, int len);
   PGresult* get_result() const;
   const char* get_result_value() const;
 };

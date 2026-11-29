@@ -33,7 +33,8 @@ PqResultImpl::PqResultImpl(
       rows_affected_(0),
       group_(0),
       groups_(0),
-      pRes_(NULL) {
+      pRes_(NULL),
+      result_format_(0) {
   prepare();
 
   try {
@@ -383,6 +384,9 @@ bool PqResultImpl::bind_row() {
   // Pointer to first element of empty vector is undefined behavior!
   data_ready_ = false;
 
+  // Prototype: decided at send time, immediate queries always use text
+  result_format_ = immediate_ ? 0 : choose_result_format();
+
   if (immediate_) {
     int success = PQsendQuery(pConn_, sql_.c_str());
 
@@ -397,7 +401,7 @@ bool PqResultImpl::bind_row() {
       cache.nparams_ ? &c_params[0] : NULL,
       cache.nparams_ ? &lengths[0] : NULL,
       cache.nparams_ ? &formats[0] : NULL,
-      0
+      result_format_
     );
 
     if (!success) {
@@ -410,6 +414,71 @@ bool PqResultImpl::bind_row() {
   }
 
   return true;
+}
+
+// Prototype: binary result transport ////////////////////////////////////////
+
+// Returns 1 if the environment variable RPOSTGRES_RESULT_FORMAT is "binary"
+// and every result column has a binary decoder, 0 otherwise.
+// The whole result uses one format.
+int PqResultImpl::choose_result_format() const {
+  const char* env = getenv("RPOSTGRES_RESULT_FORMAT");
+  if (env == NULL || strcmp(env, "binary") != 0) {
+    return 0;
+  }
+
+  if (cache.oids_.empty()) {
+    return 0;
+  }
+
+  const char* idt = PQparameterStatus(pConn_, "integer_datetimes");
+  bool integer_datetimes = (idt != NULL && strcmp(idt, "on") == 0);
+
+  for (size_t i = 0; i < cache.oids_.size(); ++i) {
+    if (!is_binary_eligible_oid(cache.oids_[i], integer_datetimes)) {
+      return 0;
+    }
+  }
+
+  return 1;
+}
+
+bool PqResultImpl::is_binary_eligible_oid(
+  const Oid oid,
+  bool integer_datetimes
+) {
+  switch (oid) {
+  case 16:    // bool
+  case 17:    // bytea
+  case 18:    // "char"
+  case 19:    // name
+  case 20:    // int8
+  case 21:    // int2
+  case 23:    // int4
+  case 25:    // text
+  case 26:    // oid
+  case 114:   // json
+  case 700:   // float4
+  case 701:   // float8
+  case 705:   // unknown
+  case 1042:  // bpchar
+  case 1043:  // varchar
+  case 1700:  // numeric
+  case 2278:  // void
+  case 2950:  // uuid
+  case 3802:  // jsonb
+    return true;
+
+  case 1082:  // date
+  case 1083:  // time
+  case 1114:  // timestamp
+  case 1184:  // timestamptz
+  case 1266:  // timetz
+    return integer_datetimes;
+
+  default:
+    return false;
+  }
 }
 
 void PqResultImpl::after_bind(bool params_have_rows) {
