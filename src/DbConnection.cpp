@@ -149,8 +149,8 @@ void DbConnection::copy_data(std::string sql, cpp11::list df) {
 
   PGresult* pInit = PQexec(pConn_, sql.c_str());
   if (PQresultStatus(pInit) != PGRES_COPY_IN) {
-    PQclear(pInit);
-    conn_stop("Failed to initialise COPY");
+    // result_stop() takes ownership of `pInit` (extracts fields, clears).
+    result_stop(pInit, "Failed to initialise COPY", pConn_);
   }
   PQclear(pInit);
 
@@ -174,8 +174,8 @@ void DbConnection::copy_data(std::string sql, cpp11::list df) {
 
   PGresult* pComplete = PQgetResult(pConn_);
   if (PQresultStatus(pComplete) != PGRES_COMMAND_OK) {
-    PQclear(pComplete);
-    conn_stop("COPY returned error");
+    // result_stop() takes ownership of `pComplete` (extracts fields, clears).
+    result_stop(pComplete, "COPY returned error", pConn_);
   }
   PQclear(pComplete);
 
@@ -285,7 +285,75 @@ void DbConnection::conn_stop(const char* msg) {
 }
 
 void DbConnection::conn_stop(PGconn* conn, const char* msg) {
-  cpp11::stop("%s : %s", msg, PQerrorMessage(conn));
+  // No result available: raise a classed condition without SQLSTATE/fields.
+  result_stop(NULL, msg, conn);
+}
+
+void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
+  // The full libpq message, kept for errors that the server did not report.
+  // A server error always carries a SQLSTATE; its text arrives in the client
+  // encoding, which RPostgres sets to UTF-8. A message that libpq produces
+  // itself, such as for a lost connection, is in the native encoding of the
+  // R process, also when libpq wraps it in a result.
+  const char* res_msg = res ? PQresultErrorMessage(res) : NULL;
+  const bool from_server = res && PQresultErrorField(res, PG_DIAG_SQLSTATE);
+  std::string full = std::string(msg) + " : " +
+                     (res_msg && *res_msg ? res_msg : PQerrorMessage(conn));
+
+  // Copy the libpq diagnostic fields into C++ strings and release `res`
+  // before allocating any R object, so that an R error during allocation
+  // cannot leak it.
+  static const struct {
+    const char* name;
+    int code;
+  } diag[] = {
+    { "sqlstate", PG_DIAG_SQLSTATE },
+    { "primary", PG_DIAG_MESSAGE_PRIMARY },
+    { "position", PG_DIAG_STATEMENT_POSITION },
+    { "hint", PG_DIAG_MESSAGE_HINT },
+    { "detail", PG_DIAG_MESSAGE_DETAIL },
+    { "context", PG_DIAG_CONTEXT },
+    { "table", PG_DIAG_TABLE_NAME },
+    { "column", PG_DIAG_COLUMN_NAME },
+    { "datatype", PG_DIAG_DATATYPE_NAME },
+    { "constraint", PG_DIAG_CONSTRAINT_NAME },
+    { "schema", PG_DIAG_SCHEMA_NAME },
+  };
+  const size_t n_diag = sizeof(diag) / sizeof(diag[0]);
+  std::vector<std::pair<bool, std::string> > values;
+  for (size_t i = 0; i < n_diag; ++i) {
+    const char* v = res ? PQresultErrorField(res, diag[i].code) : NULL;
+    values.push_back(std::make_pair(v != NULL, v ? std::string(v) : ""));
+  }
+
+  // We own `res`: clear it now that all fields have been copied out.
+  if (res) {
+    PQclear(res);
+  }
+
+  // Absent fields are stored as NULL so the R side sees a stable set of names.
+  cpp11::writable::list fields(static_cast<R_xlen_t>(n_diag));
+  cpp11::writable::strings names(static_cast<R_xlen_t>(n_diag));
+  for (size_t i = 0; i < n_diag; ++i) {
+    if (values[i].first) {
+      fields[i] = cpp11::as_sexp(values[i].second);
+    }
+    names[i] = diag[i].name;
+  }
+  fields.names() = names;
+
+  cpp11::sexp message_char =
+    cpp11::safe[Rf_mkCharCE](full.c_str(), from_server ? CE_UTF8 : CE_NATIVE);
+  cpp11::sexp message = cpp11::safe[Rf_ScalarString](message_char);
+
+  // Looked up on every call rather than cached in a static,
+  // so that a reloaded namespace is honored; this only runs on errors.
+  cpp11::function signal_pq_error =
+    cpp11::package("RPostgres")["signal_pq_error"];
+  signal_pq_error(msg, message, fields);
+
+  // signal_pq_error() always calls stop(); this is an unreachable fallback.
+  cpp11::stop("%s", full.c_str());  // # nocov
 }
 
 void DbConnection::cleanup_query() {
