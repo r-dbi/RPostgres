@@ -477,6 +477,12 @@ bool PqResultImpl::step_run() {
 
   // We're done, but we need to call PQgetResult until it returns NULL
   if (PQresultStatus(pRes_) == PGRES_TUPLES_OK) {
+    // A result without rows still describes its columns,
+    // which can differ from what the prepare step reported (e.g. pg_duckdb).
+    // Immediate queries can run several statements, whose columns may differ.
+    if (need_cache_reset && !immediate_) {
+      cache.set(pRes_, true);
+    }
     step_done();
     return true;
   }
