@@ -12,7 +12,9 @@ cleanup: $(SHLIB)
 
 $(SHLIB): vendor/nanoarrow/nanoarrow.o
 
-vendor/nanoarrow/nanoarrow.o: vendor/nanoarrow/nanoarrow.h
+# An explicit recipe, so the symbols stay hidden whatever PKG_CFLAGS holds.
+vendor/nanoarrow/nanoarrow.o: vendor/nanoarrow/nanoarrow.c vendor/nanoarrow/nanoarrow.h
+	$(CC) $(ALL_CPPFLAGS) $(ALL_CFLAGS) $(C_VISIBILITY) -DNANOARROW_DLL= -c vendor/nanoarrow/nanoarrow.c -o $@
 
 # R's --preclean runs 'make shlib-clean', which removes only $(OBJECTS),
 # so the vendored object, linked via PKG_LIBS, needs its own clean step.
