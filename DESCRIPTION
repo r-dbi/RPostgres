@@ -40,7 +40,6 @@ LinkingTo:
     cpp11
 VignetteBuilder: 
     knitr,
-    nanoarrow,
     rmarkdown
 Config/autostyle/scope: line_breaks
 Config/autostyle/strict: false
