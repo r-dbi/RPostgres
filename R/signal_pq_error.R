@@ -12,8 +12,11 @@
 #' which the server may translate according to its `lc_messages` setting.
 #'
 #' @details
-#' An error raised while a statement runs is raised against the DBI call that ran it,
+#' An error raised while a statement runs names the DBI method that ran it,
 #' such as [DBI::dbSendQuery()], [DBI::dbFetch()], [DBI::dbBind()] or [DBI::dbAppendTable()].
+#' That can be a method DBI calls internally:
+#' an error in [DBI::dbGetQuery()] or [DBI::dbExecute()] names `dbSendQuery()`,
+#' or `dbBind()` when `params` are given.
 #' The message keeps its format:
 #' the step that failed, such as "Failed to fetch row", followed by the message libpq reports.
 #'
@@ -30,7 +33,10 @@
 #' An error detected by libpq rather than reported by the server,
 #' such as a lost connection,
 #' still carries the `RPostgres_error` class but has no `sqlstate`.
-#' Errors raised by [DBI::dbConnect()] and by checks of the arguments in R or C++
+#' A lost connection detected outside of running a statement,
+#' for instance while quoting, has no call.
+#' Errors raised by [DBI::dbConnect()], by [postgresImportLargeObject()] and [postgresExportLargeObject()],
+#' and by checks of the arguments in R or C++
 #' are ordinary errors without these classes and fields.
 #'
 #' @examples

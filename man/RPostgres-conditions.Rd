@@ -15,8 +15,11 @@ Branch on the code rather than on the message,
 which the server may translate according to its \code{lc_messages} setting.
 }
 \details{
-An error raised while a statement runs is raised against the DBI call that ran it,
+An error raised while a statement runs names the DBI method that ran it,
 such as \code{\link[DBI:dbSendQuery]{DBI::dbSendQuery()}}, \code{\link[DBI:dbFetch]{DBI::dbFetch()}}, \code{\link[DBI:dbBind]{DBI::dbBind()}} or \code{\link[DBI:dbAppendTable]{DBI::dbAppendTable()}}.
+That can be a method DBI calls internally:
+an error in \code{\link[DBI:dbGetQuery]{DBI::dbGetQuery()}} or \code{\link[DBI:dbExecute]{DBI::dbExecute()}} names \code{dbSendQuery()},
+or \code{dbBind()} when \code{params} are given.
 The message keeps its format:
 the step that failed, such as "Failed to fetch row", followed by the message libpq reports.
 }
@@ -32,7 +35,10 @@ See \url{https://www.postgresql.org/docs/current/errcodes-appendix.html} for the
 An error detected by libpq rather than reported by the server,
 such as a lost connection,
 still carries the \code{RPostgres_error} class but has no \code{sqlstate}.
-Errors raised by \code{\link[DBI:dbConnect]{DBI::dbConnect()}} and by checks of the arguments in R or C++
+A lost connection detected outside of running a statement,
+for instance while quoting, has no call.
+Errors raised by \code{\link[DBI:dbConnect]{DBI::dbConnect()}}, by \code{\link[=postgresImportLargeObject]{postgresImportLargeObject()}} and \code{\link[=postgresExportLargeObject]{postgresExportLargeObject()}},
+and by checks of the arguments in R or C++
 are ordinary errors without these classes and fields.
 }
 

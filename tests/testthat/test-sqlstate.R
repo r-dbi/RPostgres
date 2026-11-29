@@ -186,6 +186,66 @@ test_that("existing handlers for plain errors still catch server errors", {
   expect_s3_class(res, "try-error")
 })
 
+test_that("diagnostic fields are filled in", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+
+  # Server messages follow `lc_messages`, which only a privileged role may set.
+  tryCatch(
+    dbExecute(con, "SET lc_messages TO 'C'"),
+    RPostgres_error = function(e) skip("Cannot set lc_messages")
+  )
+
+  dbExecute(
+    con,
+    "CREATE TEMP TABLE t579_fields (id int PRIMARY KEY, x int NOT NULL)"
+  )
+  dbExecute(con, "INSERT INTO t579_fields VALUES (1, 1)")
+  schema <- dbGetQuery(
+    con,
+    "SELECT nspname FROM pg_namespace WHERE oid = pg_my_temp_schema()"
+  )$nspname
+
+  cnd <- tryCatch(
+    dbExecute(con, "INSERT INTO t579_fields VALUES (1, 1)"),
+    error = function(e) e
+  )
+  expect_identical(cnd$sqlstate, "23505")
+  expect_identical(cnd$detail, "Key (id)=(1) already exists.")
+  expect_identical(cnd$constraint, "t579_fields_pkey")
+  expect_identical(cnd$table, "t579_fields")
+  expect_identical(cnd$schema, schema)
+  expect_null(cnd$hint)
+
+  cnd <- tryCatch(
+    dbExecute(con, "INSERT INTO t579_fields VALUES (2, NULL)"),
+    error = function(e) e
+  )
+  expect_identical(cnd$sqlstate, "23502")
+  expect_identical(cnd$column, "x")
+  expect_identical(cnd$table, "t579_fields")
+
+  cnd <- tryCatch(
+    dbExecute(
+      con,
+      "DO $$ BEGIN RAISE EXCEPTION 'boom' USING ERRCODE = 'FS002', DETAIL = 'more', HINT = 'fix it'; END $$;"
+    ),
+    error = function(e) e
+  )
+  expect_identical(cnd$detail, "more")
+  expect_identical(cnd$hint, "fix it")
+  expect_match(cnd$context, "PL/pgSQL")
+
+  cnd <- tryCatch(
+    dbExecute(
+      con,
+      "DO $$ BEGIN RAISE EXCEPTION 'typed' USING DATATYPE = 'int4'; END $$;"
+    ),
+    error = function(e) e
+  )
+  expect_identical(cnd$datatype, "int4")
+})
+
 test_that("server errors are formatted nicely", {
   con <- postgresDefault()
   on.exit(dbDisconnect(con))
