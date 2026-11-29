@@ -33,6 +33,7 @@ add_library(RPostgres
   PqResultImpl.h
   PqResultSource.cpp
   PqResultSource.h
+  PqRowSink.h
   PqUtils.cpp
   PqUtils.h
   RPostgres-init.c

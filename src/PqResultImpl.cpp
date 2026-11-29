@@ -306,11 +306,10 @@ cpp11::list PqResultImpl::fetch(const int n_max) {
     cpp11::stop("Query needs to be bound before fetching");
   }
 
-  int n = 0;
   cpp11::list out;
 
   if (n_max != 0) {
-    out = fetch_rows(n_max, n);
+    out = fetch_rows(n_max);
   } else {
     out = peek_first_row();
   }
@@ -419,12 +418,17 @@ void PqResultImpl::after_bind(bool params_have_rows) {
   }
 }
 
-cpp11::list PqResultImpl::fetch_rows(const int n_max, int& n) {
-  n = (n_max < 0) ? 100 : n_max;
+cpp11::list PqResultImpl::fetch_rows(const int n_max) {
+  PqDataFrameSink sink(cache.names_, n_max, cache.types_);
+  fetch_into(sink, n_max);
 
-  PqDataFrame data(this, cache.names_, n_max, cache.types_);
+  cpp11::writable::list ret = sink.get_data();
+  add_oids(ret);
+  return ret;
+}
 
-  if (complete_ && data.get_ncols() == 0) {
+void PqResultImpl::fetch_into(PqRowSink& sink, const int n_max) {
+  if (complete_ && cache.ncols_ == 0) {
     cpp11::warning(
       std::string(
         "Don't need to call dbFetch() for statements, only for queries"
@@ -432,18 +436,21 @@ cpp11::list PqResultImpl::fetch_rows(const int n_max, int& n) {
     );
   }
 
-  while (!complete_) {
-    data.set_col_values();
-    step();
-    nrows_++;
-    if (!data.advance()) {
-      break;
-    }
-  }
+  // step() has run since the last bind_row(), so the cache is final
+  sink.begin(pSpec_ ? pSpec_ : pRes_, cache.types_);
 
-  cpp11::writable::list ret = data.get_data();
-  add_oids(ret);
-  return ret;
+  // pRes_ holds the next row-bearing result until complete_
+  int n = 0;
+  while (!complete_ && (n_max < 0 || n < n_max) && sink.remaining() != 0) {
+    const int ntuples = PQntuples(pRes_);
+    sink.append(pRes_);
+    step();
+    nrows_ += ntuples;
+    if ((n + ntuples) / 1024 != n / 1024) {
+      cpp11::check_user_interrupt();
+    }
+    n += ntuples;
+  }
 }
 
 void PqResultImpl::step() {
@@ -556,8 +563,12 @@ void PqResultImpl::add_oids(cpp11::writable::list& data) const {
   data.attr("without_tz") = is_without_tz;
 }
 
-PGresult* PqResultImpl::get_result() {
+const PGresult* PqResultImpl::get_result() {
   return pRes_;
+}
+
+int PqResultImpl::get_row() {
+  return 0;
 }
 
 // checks user interrupts while waiting for the first row of data to be ready

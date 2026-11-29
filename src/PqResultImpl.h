@@ -5,6 +5,7 @@
 #include <boost/shared_ptr.hpp>
 #include "DbColumnDataType.h"
 #include "PqResultSource.h"
+#include "PqRowSink.h"
 
 class DbConnection;
 typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
@@ -75,6 +76,7 @@ public:
   int n_rows_affected();
   void bind(const cpp11::list& params);
   cpp11::list fetch(const int n_max);
+  void fetch_into(PqRowSink& sink, const int n_max);
 
   cpp11::list get_column_info();
 
@@ -83,7 +85,7 @@ private:
   bool bind_row();
   void after_bind(bool params_have_rows);
 
-  cpp11::list fetch_rows(int n_max, int& n);
+  cpp11::list fetch_rows(const int n_max);
   void step();
   bool step_run();
   bool step_done();
@@ -98,7 +100,8 @@ private:
 
 public:
   // PqResultSource
-  PGresult* get_result();
+  const PGresult* get_result();
+  int get_row();
 
 private:
   bool wait_for_data();
