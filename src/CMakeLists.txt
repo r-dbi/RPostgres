@@ -35,7 +35,6 @@ add_library(RPostgres
   PqResultSource.h
   PqUtils.cpp
   PqUtils.h
-  RPostgres-init.c
   RPostgres_types.h
   cpp11.cpp
   connection.cpp
