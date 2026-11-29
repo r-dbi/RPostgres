@@ -1,8 +1,7 @@
 #' Check if default database is available.
 #'
-#' RPostgres examples and tests connect to a default database via
-#' `dbConnect(`[RPostgres::Postgres()]`)`. This function checks if that
-#' database is available, and if not, displays an informative message.
+#' RPostgres examples and tests connect to a default database via `dbConnect(`[RPostgres::Postgres()]`)`.
+#' This function checks if that database is available, and if not, displays an informative message.
 #'
 #' @param ... Additional arguments passed on to [dbConnect()]
 #' @export
@@ -24,11 +23,9 @@ postgresHasDefault <- function(...) {
     error = function(...) {
       message(
         "Could not initialise default postgres database. If postgres is running\n",
-        "check that the connection works with default libpq settings.\n",
-        "The default connection uses the PGHOST, PGPORT, PGUSER, PGPASSWORD,\n",
-        "and PGDATABASE environment variables. If unset, libpq defaults are\n",
-        "used (local connection, port 5432, OS user name).\n",
-        "See https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PARAMKEYWORDS"
+        "check that the environment variables PGHOST, PGPORT, \n",
+        "PGUSER, PGPASSWORD, and PGDATABASE, are defined and\n",
+        "point to your database."
       )
       FALSE
     }
@@ -36,9 +33,8 @@ postgresHasDefault <- function(...) {
 }
 
 #' @description
-#' `postgresDefault()` works similarly but returns a connection on success and
-#' throws a testthat skip condition on failure, making it suitable for use in
-#' tests.
+#' `postgresDefault()` works similarly but returns a connection on success and throws a testthat skip condition on failure,
+#' making it suitable for use in tests.
 #' @export
 #' @rdname postgresHasDefault
 postgresDefault <- function(...) {

@@ -4,6 +4,7 @@
 #include "DbResult.h"
 #include "DbColumnStorage.h"
 #include "PqDataFrame.h"
+#include "DeferredWarnings.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -226,16 +227,15 @@ void PqResultImpl::prepare() {
   // Prepare query
   PGresult* prep = PQprepare(pConn_, "", sql_.c_str(), 0, NULL);
   if (PQresultStatus(prep) != PGRES_COMMAND_OK) {
-    PQclear(prep);
-    conn_stop("Failed to prepare query");
+    // result_stop() takes ownership of `prep` (extracts fields, then PQclears).
+    result_stop(prep, "Failed to prepare query");
   }
   PQclear(prep);
 
   // Retrieve query specification
   PGresult* spec = PQdescribePrepared(pConn_, "");
   if (PQresultStatus(spec) != PGRES_COMMAND_OK) {
-    PQclear(spec);
-    conn_stop("Failed to retrieve query result metadata");
+    result_stop(spec, "Failed to retrieve query result metadata");
   }
 
   pSpec_ = spec;
@@ -275,9 +275,9 @@ void PqResultImpl::bind(const cpp11::list& params) {
 
   if (params.size() != cache.nparams_) {
     cpp11::stop(
-      "Query requires %i params; %i supplied.",
+      "Query requires %i params; %ld supplied.",
       cache.nparams_,
-      params.size()
+      static_cast<long>(params.size())
     );
   }
 
@@ -425,10 +425,8 @@ cpp11::list PqResultImpl::fetch_rows(const int n_max, int& n) {
   PqDataFrame data(this, cache.names_, n_max, cache.types_);
 
   if (complete_ && data.get_ncols() == 0) {
-    cpp11::warning(
-      std::string(
-        "Don't need to call dbFetch() for statements, only for queries"
-      )
+    defer_warning(
+      "Don't need to call dbFetch() for statements, only for queries"
     );
   }
 
@@ -468,7 +466,8 @@ bool PqResultImpl::step_run() {
     if (!proceed) {
       pConnPtr_->cancel_query();
       complete_ = TRUE;
-      cpp11::stop("Interrupted.");
+      // Classed like the other errors, carrying a failed cancel's warning.
+      DbConnection::result_stop(NULL, "Interrupted.", NULL);
     }
 
     need_cache_reset = true;
@@ -490,9 +489,10 @@ bool PqResultImpl::step_run() {
   ExecStatusType status = PQresultStatus(pRes_);
 
   if (status == PGRES_FATAL_ERROR) {
-    PQclear(pRes_);
+    PGresult* res = pRes_;
     pRes_ = NULL;
-    conn_stop("Failed to fetch row");
+    // result_stop() takes ownership of `res` (extracts fields, then PQclears).
+    result_stop(res, "Failed to fetch row");
     return false;
   }
 
@@ -540,6 +540,10 @@ void PqResultImpl::conn_stop(const char* msg) const {
   DbConnection::conn_stop(pConn_, msg);
 }
 
+void PqResultImpl::result_stop(PGresult* res, const char* msg) const {
+  DbConnection::result_stop(res, msg, pConn_, sql_.c_str());
+}
+
 void PqResultImpl::bind() {
   bind(cpp11::list());
 }
@@ -570,7 +574,7 @@ bool PqResultImpl::wait_for_data() {
 
   // update db connection state using data available on the socket
   if (!PQconsumeInput(pConn_)) {
-    cpp11::stop("Failed to consume input from the server");
+    conn_stop("Failed to consume input from the server");
   }
 
   // check if PQgetResult will block before waiting
@@ -584,7 +588,7 @@ bool PqResultImpl::wait_for_data() {
 
   socket = PQsocket(pConn_);
   if (socket < 0) {
-    cpp11::stop("Failed to get connection socket");
+    conn_stop("Failed to get connection socket");
   }
 
   do {
@@ -608,13 +612,16 @@ bool PqResultImpl::wait_for_data() {
       if (SOCKERR == SOCKET_EINTR) {
         return false;
       } else {
-        cpp11::stop("select() failed with error code %d", SOCKERR);
+        // Not a libpq error: no libpq text.
+        std::string msg =
+          "select() failed with error code " + std::to_string(SOCKERR);
+        DbConnection::result_stop(NULL, msg.c_str(), NULL);
       }
     }
 
     // update db connection state using data available on the socket
     if (!PQconsumeInput(pConn_)) {
-      cpp11::stop("Failed to consume input from the server");
+      conn_stop("Failed to consume input from the server");
     }
   } while (PQisBusy(pConn_));  // check if PQgetResult will still block
 
