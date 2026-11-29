@@ -1,23 +1,22 @@
 # Restore the user-facing call on errors raised from C++.
 #
-# Server/result errors are signalled by signal_pq_error() (see
-# R/signal_pq_error.R), which is invoked from C++ via
-# cpp11::package("RPostgres")[["signal_pq_error"]]. cpp11 evaluates that helper
-# in the global environment, so the condition is created detached from the R
-# call stack and its `call` is empty. The longjmp from abort() is caught by
-# cpp11's unwind protection and propagated back through the `.Call` boundary, so
-# the condition object itself survives intact -- only the `call` is missing.
+# Server errors are signalled by `signal_pq_error()` (see `R/signal_pq_error.R`),
+# which `DbConnection::result_stop()` calls through a `cpp11::function`.
+# cpp11 evaluates that call in the global environment,
+# so the condition is created detached from the frames of the DBI verb and its `call` is empty.
 #
-# rethrow() wraps the cpp11 entry points that can raise an RPostgres_error and
-# re-attaches the call of whoever called the enclosing function (the DBI verb),
-# preserving the condition's class and diagnostic fields. try_fetch() is used so
-# the handler frames do not pollute the backtrace.
-rethrow <- function(expr, call = rlang::caller_call()) {
-  # S4 wraps methods that have extra formals (e.g. dbSendQuery()'s `immediate`)
-  # in a `.local()` closure; skip it so the reported call is the DBI verb.
-  if (is.call(call) && is.symbol(call[[1L]]) && call[[1L]] == ".local") {
-    call <- rlang::caller_call(2L)
-  }
+# The condition survives the trip back through C++ because R finds its handlers when it is signalled,
+# while the C++ frames are still on the stack:
+# the calling handler installed here runs first, before anything unwinds.
+# It sets the call and signals the same condition again with `stop()`,
+# which jumps to the user's handler or to the top level.
+# cpp11's unwind protection intercepts that jump at the C++ frames,
+# runs their destructors, and resumes it past the `.Call()` boundary.
+# The class, the fields and the backtrace captured by `rlang::abort()` stay as they were;
+# only the `call` changes.
+#
+# `rethrow()` wraps the cpp11 entry points that can raise an `RPostgres_error`.
+rethrow <- function(expr, call = dbi_call(parent.frame())) {
   rlang::try_fetch(
     expr,
     RPostgres_error = function(cnd) {
@@ -25,4 +24,20 @@ rethrow <- function(expr, call = rlang::caller_call()) {
       stop(cnd)
     }
   )
+}
+
+# The call that invoked the frame `env`, normally a DBI method.
+# S4 wraps a method that has extra formals, such as `dbSendQuery()`'s `immediate`,
+# in a `.local()` closure; the call above that one is the DBI verb.
+dbi_call <- function(env) {
+  i <- which(vapply(sys.frames(), identical, logical(1), env))
+  if (length(i) == 0L) {
+    return(NULL)
+  }
+  i <- max(i)
+  call <- sys.call(i)
+  if (is.call(call) && identical(call[[1L]], quote(.local))) {
+    call <- sys.call(sys.parents()[[i]])
+  }
+  call
 }

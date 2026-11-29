@@ -94,7 +94,14 @@ format_keep_na <- function(x, ...) {
   ret
 }
 
-db_append_table <- function(conn, name, value, copy, warn) {
+db_append_table <- function(
+  conn,
+  name,
+  value,
+  copy,
+  warn,
+  call = dbi_call(parent.frame())
+) {
   value <- factor_to_string(value, warn = warn)
 
   if (is.null(copy)) {
@@ -113,7 +120,7 @@ db_append_table <- function(conn, name, value, copy, warn) {
       ")",
       " FROM STDIN"
     )
-    rethrow(connection_copy_data(conn@ptr, sql, value))
+    rethrow(connection_copy_data(conn@ptr, sql, value), call = call)
   } else {
     sql <- sqlAppendTable(conn, name, value, row.names = FALSE)
     dbExecute(conn, sql)
