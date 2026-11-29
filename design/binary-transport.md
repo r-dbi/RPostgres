@@ -46,6 +46,8 @@ Binary is decided per execution, before it is sent, from the column description:
 - A statement without result columns requests text; it makes no difference.
 - `immediate = TRUE` stays text (see open question 2).
 - The decision is stored in the column cache, so every parameter group of `dbBind()` uses the same format.
+- The rule is "every OID has a binary decoder", not "every OID is known":
+  a type that #632's new mapping knows, such as an enum with character storage, still forces text until it has a binary decoder.
 
 The fallback keeps every type without a binary decoder on its existing text path,
 so a type is moved to binary only once its binary decoder reproduces today's R value.
@@ -93,11 +95,20 @@ Not binary-eligible in this design, so a result with such a column stays text:
 
 ### Where the decoders live
 
-The text parsers and the binary decoders become shared functions with the signature `(format, oid, bytes, length) -> value`,
-so that the legacy column sources, the ALTREP columns of #632, and an Arrow sink (#631, on the row sink of #638) all use the same code.
-This is phase 1 of #632 ("shared parsers") extended by the format argument.
-For fixed-width binary types, an ALTREP chunk can store values densely, without an offset index or NUL terminators,
-which makes `Elt` and `Get_region` a load and a byte swap.
+The text parsers and the binary decoders become shared functions,
+used by the legacy column sources, the ALTREP columns of #632, and an Arrow sink (#631, on the row sink of #638).
+This is phase 1 of #632 ("shared parsers"), extended by the format; this work owns it, and ALTREP phase 2 builds on it.
+
+- Dispatch per column, not per value: `(format, oid, target type)` resolves to a decoder function once, when a sink's `begin()` runs,
+  and the hot loop calls that function for each cell.
+- A decoder takes the cell bytes and length and returns the value plus a status (ok, NA, parse failure).
+  Decoders never warn; the caller counts failures and warns once per column and fetch, as #659 does for `money`.
+- The format is decided once per result, at prepare time, so it is constant across all `dbBind()` groups and `dbFetch()` calls.
+  `PqResultImpl::_cache` stores it, and the row sink's `begin()` receives it as one more vector,
+  `begin(names, oids, fmods, formats, types)`, added in phase 2 on top of #638.
+- For fixed-width binary types, an ALTREP chunk can store values densely, at their native width with a null bitmap,
+  without an offset index or NUL terminators, which makes `Elt` and `Get_region` a load and a byte swap.
+  Variable-width types keep #632's offset layout.
 
 ### Parameters
 
@@ -141,15 +152,19 @@ To be filled in from the prototype on branch `claude/binary-transport-prototype`
   binary results get infinity and BC dates right without it.
 - #632 (ALTREP): the chunk stores bytes plus a format flag per column, as that design anticipates under "Text versus binary format".
   The shared decoders replace its phase 1 parsers.
-- #638 (row sink): no interface change is needed, because sinks read `PQfformat()` from the result they get in `append()`.
+- #638 (row sink): `begin()` gains a `formats` vector in phase 2, so sinks can resolve decoders before the first row;
+  #638 itself stays as it is.
 
 ## Phases
 
 Each phase is one pull request.
 
-1. Shared decoders with text and binary variants, unit-tested against the server's own output for edge values; no change in behavior.
+1. Shared decoders: the text parsers move into the shared form without changing behavior, then the binary variants are added,
+   unit-tested against the server's own output for edge values.
+   This phase starts after #659 and #660 merge, so it carries their parsers instead of racing them.
 2. The binary switch: eligibility check after `PQdescribePrepared()`, `resultFormat = 1`, `PQfformat()`-driven decoding,
-   the connection argument, and the differential tests that run the whole suite in both formats.
+   the `formats` argument of the row sink's `begin()`, the connection argument,
+   and the differential tests that run the whole suite in both formats.
 3. Optional: binary decoders for more types (`money`, `interval`), depending on open questions 3 and 4.
 
 ## Open questions
