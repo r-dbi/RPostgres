@@ -75,12 +75,20 @@ bool parse_money(const char* value, double* out) {
   bool negative = false;
   bool open_paren = false;
   for (const char* p = value; p < begin; ++p) {
-    if (*p == '-') negative = true;
-    if (*p == '(') open_paren = true;
+    if (*p == '-') {
+      negative = true;
+    }
+    if (*p == '(') {
+      open_paren = true;
+    }
   }
   for (const char* p = end; *p != '\0'; ++p) {
-    if (*p == '-') negative = true;
-    if (*p == ')' && open_paren) negative = true;
+    if (*p == '-') {
+      negative = true;
+    }
+    if (*p == ')' && open_paren) {
+      negative = true;
+    }
   }
 
   // Split into digit groups and the separators between them.
@@ -88,11 +96,17 @@ bool parse_money(const char* value, double* out) {
   std::vector<std::string> seps;
   for (const char* p = begin; p < end;) {
     const char* q = p;
-    while (q < end && is_digit(*q)) ++q;
+    while (q < end && is_digit(*q)) {
+      ++q;
+    }
     groups.push_back(std::string(p, q));
-    if (q == end) break;
+    if (q == end) {
+      break;
+    }
     p = q;
-    while (p < end && !is_digit(*p)) ++p;
+    while (p < end && !is_digit(*p)) {
+      ++p;
+    }
     seps.push_back(std::string(q, p));
   }
 
@@ -103,7 +117,9 @@ bool parse_money(const char* value, double* out) {
     n_thousands = 0;
   } else if (n_seps >= 2 && seps[n_seps - 1] != seps[n_seps - 2]) {
     // Two kinds of separators: the last one is the decimal separator.
-    if (seps[n_seps - 1].size() != 1) return false;
+    if (seps[n_seps - 1].size() != 1) {
+      return false;
+    }
     n_thousands = n_seps - 1;
   } else if (n_seps >= 2) {
     // The same separator repeated: thousands separators only.
@@ -125,16 +141,24 @@ bool parse_money(const char* value, double* out) {
   // The leading group is no larger and has no leading zero.
   if (n_thousands > 0) {
     const size_t group_size = groups[1].size();
-    if (groups[0].size() > group_size || groups[0][0] == '0') return false;
+    if (groups[0].size() > group_size || groups[0][0] == '0') {
+      return false;
+    }
     for (size_t i = 1; i <= n_thousands; ++i) {
-      if (seps[i - 1] != seps[0]) return false;
-      if (groups[i].size() != group_size) return false;
+      if (seps[i - 1] != seps[0]) {
+        return false;
+      }
+      if (groups[i].size() != group_size) {
+        return false;
+      }
     }
   }
 
   std::string number = negative ? "-" : "";
   for (size_t i = 0; i < groups.size(); ++i) {
-    if (i > n_thousands) number += '.';
+    if (i > n_thousands) {
+      number += '.';
+    }
     number += groups[i];
   }
 
