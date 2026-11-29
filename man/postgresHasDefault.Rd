@@ -32,7 +32,7 @@ See \url{https://www.postgresql.org/docs/current/libpq-envars.html}.
 The libpq that RPostgres uses may look for the local server's socket
 in another directory than the server and \code{psql} use,
 for instance \verb{/tmp} instead of \verb{/var/run/postgresql}.
-If that first attempt fails and no host is given,
+If that first attempt reaches no server at all and no host is given,
 neither in \code{...} (\code{host}, \code{hostaddr}, \code{service})
 nor in the \code{PGHOST}, \code{PGHOSTADDR} or \code{PGSERVICE} environment variables,
 both functions also try, in this order:
@@ -41,6 +41,12 @@ both functions also try, in this order:
 each only if it holds a socket file for the port,
 \item \code{host = "localhost"}.
 }
+
+These extra attempts use \code{connect_timeout = 5}
+unless \code{connect_timeout} or \code{PGCONNECT_TIMEOUT} is set.
+A server that answers with an error, such as a failed authentication
+or a missing database, ends the search,
+and so does a libpq message in another language than English.
 
 Other PostgreSQL clients, such as sqlx for Rust and pgx for Go,
 look for the local server in the same places.

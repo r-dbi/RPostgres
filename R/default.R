@@ -15,7 +15,7 @@
 #' The libpq that RPostgres uses may look for the local server's socket
 #' in another directory than the server and `psql` use,
 #' for instance `/tmp` instead of `/var/run/postgresql`.
-#' If that first attempt fails and no host is given,
+#' If that first attempt reaches no server at all and no host is given,
 #' neither in `...` (`host`, `hostaddr`, `service`)
 #' nor in the `PGHOST`, `PGHOSTADDR` or `PGSERVICE` environment variables,
 #' both functions also try, in this order:
@@ -23,6 +23,12 @@
 #' - the socket directories `/var/run/postgresql`, `/private/tmp` and `/tmp`,
 #'   each only if it holds a socket file for the port,
 #' - `host = "localhost"`.
+#'
+#' These extra attempts use `connect_timeout = 5`
+#' unless `connect_timeout` or `PGCONNECT_TIMEOUT` is set.
+#' A server that answers with an error, such as a failed authentication
+#' or a missing database, ends the search,
+#' and so does a libpq message in another language than English.
 #'
 #' Other PostgreSQL clients, such as sqlx for Rust and pgx for Go,
 #' look for the local server in the same places.
@@ -80,37 +86,61 @@ postgresDefault <- function(...) {
 
 connect_default <- function(...) {
   args <- list(...)
+  args <- args[lengths(args) > 0]
   hosts <- default_host_candidates(args)
 
   errors <- character()
-  for (host in hosts) {
-    con <- tryCatch(
-      connect_host(host, ...),
-      error = function(e) {
-        label <- if (is.null(host)) "libpq defaults" else paste0("host ", host)
-        errors[[length(errors) + 1]] <<- paste0(
-          "* ",
-          label,
-          ": ",
-          trimws(conditionMessage(e))
-        )
-        NULL
-      }
-    )
-    if (!is.null(con)) {
+  while (length(hosts) > 0) {
+    host <- hosts[[1]]
+    hosts <- hosts[-1]
+    con <- tryCatch(connect_host(host, args), error = identity)
+    if (!inherits(con, "error")) {
+      the$default_host <- host
       return(con)
+    }
+
+    message <- conditionMessage(con)
+    label <- if (is.null(host)) "libpq defaults" else paste0("host ", host)
+    first_line <- trimws(strsplit(message, "\n", fixed = TRUE)[[1]][[1]])
+    errors[[length(errors) + 1]] <- paste0("* ", label, ": ", first_line)
+
+    # A server that answered (wrong password, missing database, bad option)
+    # is the one meant, so do not look for another one.
+    if (!is_connection_failure(message)) {
+      break
+    }
+    # Do not try the socket directory libpq has just tried.
+    if (is.null(host)) {
+      tried <- function(h) {
+        grepl(paste0("\"", h, "/.s.PGSQL."), message, fixed = TRUE)
+      }
+      hosts <- Filter(Negate(tried), hosts)
     }
   }
 
   stop(paste(errors, collapse = "\n"), call. = FALSE)
 }
 
-connect_host <- function(host, ...) {
-  if (is.null(host)) {
-    dbConnect(Postgres(), ...)
-  } else {
-    dbConnect(Postgres(), ..., host = host)
+connect_host <- function(host, args) {
+  if (!is.null(host)) {
+    args$host <- host
+    if (
+      is.null(args[["connect_timeout"]]) &&
+        !nzchar(Sys.getenv("PGCONNECT_TIMEOUT"))
+    ) {
+      args$connect_timeout <- "5"
+    }
   }
+  do.call(dbConnect, c(list(Postgres()), args))
+}
+
+# libpq's messages when no server could be reached at all.
+# With translated messages, this does not match, and there is no fallback.
+is_connection_failure <- function(message) {
+  grepl(
+    "Is the server running|Connection refused|No such file or directory|could not translate host name|timeout expired",
+    message
+  )
 }
 
 # The first candidate, `NULL`, leaves the host to libpq.
@@ -120,15 +150,23 @@ default_host_candidates <- function(args) {
     return(list(NULL))
   }
 
-  port <- args[["port"]]
-  if (is.null(port)) {
-    port <- Sys.getenv("PGPORT", "5432")
-  }
-  socket <- paste0(".s.PGSQL.", port)
+  socket <- paste0(".s.PGSQL.", default_port(args[["port"]]))
   dirs <- c("/var/run/postgresql", "/private/tmp", "/tmp")
   dirs <- dirs[file.exists(file.path(dirs, socket))]
 
   c(list(NULL), as.list(dirs), list("localhost"))
+}
+
+# The first port of a list such as "5432,5433", as libpq would use first.
+default_port <- function(port = NULL) {
+  if (is.null(port)) {
+    port <- Sys.getenv("PGPORT")
+  }
+  port <- trimws(strsplit(as.character(port), ",", fixed = TRUE)[[1]][1])
+  if (is.na(port) || !nzchar(port)) {
+    port <- "5432"
+  }
+  port
 }
 
 has_default_target <- function(args) {
@@ -138,4 +176,16 @@ has_default_target <- function(args) {
   }
   env_vars <- c("PGHOST", "PGHOSTADDR", "PGSERVICE")
   any(nzchar(Sys.getenv(env_vars)))
+}
+
+the <- new.env(parent = emptyenv())
+
+# Connection arguments for code that cannot call postgresDefault(),
+# such as a DBItest context: the host a fallback found, or none.
+postgres_default_args <- function() {
+  if (!exists("default_host", envir = the)) {
+    try(dbDisconnect(connect_default()), silent = TRUE)
+  }
+  host <- get0("default_host", envir = the)
+  if (is.null(host)) NULL else list(host = host)
 }
