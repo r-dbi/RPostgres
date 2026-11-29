@@ -41,8 +41,9 @@ bool parse_uint(const char*& val, const char* end, int max_digits, int& out) {
 // YYYY-MM-DD, PostgreSQL emits four or more digits for the year
 bool parse_ymd(const char*& val, const char* end, int& y, int& m, int& d) {
   const char* p = val;
-  // Up to 5874897, the largest year of the date type
-  if (!parse_uint(p, end, 7, y) || !parse_char(p, end, '-') ||
+  // Up to 5874897, the largest year of the date type;
+  // days_from_civil() overflows int for larger years
+  if (!parse_uint(p, end, 7, y) || y > 5874897 || !parse_char(p, end, '-') ||
       !parse_uint(p, end, 2, m) || !parse_char(p, end, '-') ||
       !parse_uint(p, end, 2, d)) {
     return false;
