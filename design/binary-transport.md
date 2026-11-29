@@ -132,7 +132,7 @@ but they require the client to know each parameter's type, which today the serve
   Others, such as CockroachDB (`13.0.0`), report a plain PostgreSQL version, so a version check alone cannot exclude them,
   and a list of product markers is open-ended.
 - A connection argument controls the format (open question 1).
-  The recommended default, `"auto"`, is binary only when both hold, and text otherwise:
+  The default, `"auto"` (decided in open question 1), is binary only when both hold, and text otherwise:
   - `PQserverVersion()` is at least 100000 (PostgreSQL 10), and `PQparameterStatus(conn, "server_version")` matches
     `^[0-9]+(\.[0-9]+)?((devel|alpha|beta|rc)[0-9]*)?( \(.*\))?$`,
     which accepts distribution builds such as `16.4 (Debian 16.4-1.pgdg120+1)` and rejects `11.2-YB-...`;
@@ -222,7 +222,7 @@ Each phase is one pull request.
 
 Posted as separate comments on the pull request.
 
-1. Is binary the default, and how is it switched?
+1. Is binary the default, and how is it switched? Resolved: a `dbConnect()` argument with `"auto"` detection, as recommended.
 2. What happens with `immediate = TRUE`?
 3. Does `money` get a binary decoder?
 4. Is the `float4` widening accepted?
