@@ -1,6 +1,8 @@
 #ifndef DB_COLUMNDATASOURCE_H
 #define DB_COLUMNDATASOURCE_H
 
+#include <string>
+
 #include "DbColumnDataType.h"
 
 class DbColumnDataSource {
@@ -28,6 +30,10 @@ public:
   virtual double fetch_datetime_local() const = 0;
   virtual double fetch_datetime() const = 0;
   virtual double fetch_time() const = 0;
+
+  // Called once per column after each fetch,
+  // to warn about values that could not be parsed.
+  virtual void warn_parse_failures(const std::string& name) const;
 
 protected:
   int get_j() const;

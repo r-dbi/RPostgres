@@ -62,6 +62,21 @@ To retrieve results a chunk at a time, use \code{dbSendQuery()},
 Alternatively, if you want all the results (and they'll fit in memory) use \code{dbGetQuery()} which sends,
 fetches and clears for you.
 }
+\section{Money}{
+
+Columns of type \code{money} are returned as numbers.
+PostgreSQL formats them as text according to the server's \code{lc_monetary} setting,
+and RPostgres infers the thousands and decimal separators from that text alone.
+In locales with two fractional digits, such as \code{C}, \code{en_US} or \code{de_DE}, every value is read correctly.
+In locales with no or three fractional digits, a single separator followed by three digits is ambiguous:
+\code{"1,235"} is 1235 in \code{ja_JP} but would be 1.235 in \code{sq_AL}.
+Such values are returned as \code{NA} with a warning.
+This affects amounts from 1,000 to 999,999 in locales without fractional digits
+(such as \code{ja_JP}, \code{ko_KR}, \code{is_IS} or \code{vi_VN}),
+and amounts from 1 to 999.999 in locales with three (such as \code{ar_KW}).
+Cast to numeric in the query, as in \verb{SELECT amount::numeric}, to read money exactly in any locale.
+}
+
 \section{Multiple queries and statements}{
 
 With \code{immediate = TRUE}, it is possible to pass multiple queries or statements, separated by semicolons.

@@ -1,6 +1,8 @@
 #ifndef RPOSTGRES_PQCOLUMNDATASOURCE_H
 #define RPOSTGRES_PQCOLUMNDATASOURCE_H
 
+#include <string>
+
 #include "DbColumnDataSource.h"
 
 class PqResultSource;
@@ -9,6 +11,8 @@ class PqColumnDataSourceFactory;
 class PqColumnDataSource : public DbColumnDataSource {
   PqResultSource* result_source;
   const DATA_TYPE dt;
+  mutable int n_parse_failures;
+  mutable std::string first_parse_failure;
 
 public:
   PqColumnDataSource(
@@ -34,6 +38,8 @@ public:
   virtual double fetch_datetime_local() const;
   virtual double fetch_datetime() const;
   virtual double fetch_time() const;
+
+  virtual void warn_parse_failures(const std::string& name) const;
 
 private:
   static double convert_datetime(const char* val);

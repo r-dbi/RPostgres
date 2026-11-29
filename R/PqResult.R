@@ -21,6 +21,19 @@ setClass(
 #' Alternatively, if you want all the results (and they'll fit in memory) use `dbGetQuery()` which sends,
 #' fetches and clears for you.
 #'
+#' @section Money:
+#' Columns of type `money` are returned as numbers.
+#' PostgreSQL formats them as text according to the server's `lc_monetary` setting,
+#' and RPostgres infers the thousands and decimal separators from that text alone.
+#' In locales with two fractional digits, such as `C`, `en_US` or `de_DE`, every value is read correctly.
+#' In locales with no or three fractional digits, a single separator followed by three digits is ambiguous:
+#' `"1,235"` is 1235 in `ja_JP` but would be 1.235 in `sq_AL`.
+#' Such values are returned as `NA` with a warning.
+#' This affects amounts from 1,000 to 999,999 in locales without fractional digits
+#' (such as `ja_JP`, `ko_KR`, `is_IS` or `vi_VN`),
+#' and amounts from 1 to 999.999 in locales with three (such as `ar_KW`).
+#' Cast to numeric in the query, as in `SELECT amount::numeric`, to read money exactly in any locale.
+#'
 #' @param conn A [PqConnection-class] created by [dbConnect()].
 #' @param statement An SQL string to execute.
 #' @param params A list of query parameters to be substituted into a parameterised query.

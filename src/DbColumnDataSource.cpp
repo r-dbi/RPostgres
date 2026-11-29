@@ -8,3 +8,5 @@ DbColumnDataSource::~DbColumnDataSource() {}
 int DbColumnDataSource::get_j() const {
   return j;
 }
+
+void DbColumnDataSource::warn_parse_failures(const std::string&) const {}

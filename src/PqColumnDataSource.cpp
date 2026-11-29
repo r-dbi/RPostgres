@@ -1,5 +1,6 @@
 #include "pch.h"
 #include <boost/lexical_cast.hpp>
+#include <sstream>
 #include "PqColumnDataSource.h"
 #include "PqResultSource.h"
 #include "PqUtils.h"
@@ -9,7 +10,10 @@ PqColumnDataSource::PqColumnDataSource(
   const DATA_TYPE dt_,
   const int j
 )
-    : DbColumnDataSource(j), result_source(result_source_), dt(dt_) {}
+    : DbColumnDataSource(j),
+      result_source(result_source_),
+      dt(dt_),
+      n_parse_failures(0) {}
 
 PqColumnDataSource::~PqColumnDataSource() {}
 
@@ -72,6 +76,10 @@ bool parse_money(const char* value, double* out) {
 
   // The sign sits outside the digits, possibly next to the currency symbol:
   // a minus sign, or parentheses around the amount.
+  // An ASCII '-' and '(' cover every glibc locale:
+  // all their negative_sign values are "-" or empty (then cash_out() uses "-"),
+  // n_sign_posn 0 means parentheses,
+  // and no currency_symbol contains '-', '(' or ')'.
   bool negative = false;
   bool open_paren = false;
   for (const char* p = value; p < begin; ++p) {
@@ -132,6 +140,9 @@ bool parse_money(const char* value, double* out) {
     n_thousands = 0;
   } else if (groups[1].size() == 3 || groups[1].size() == 4) {
     // Either a group of thousands or the fractional digits.
+    // This loses amounts from 1,000 to 999,999 in locales
+    // without fractional digits (ja_JP, ko_KR, is_IS, vi_VN, ...),
+    // and amounts from 1 to 999.999 in locales with three (ar_KW, ...).
     return false;
   } else {
     n_thousands = 0;
@@ -191,12 +202,29 @@ double PqColumnDataSource::fetch_real() const {
     return ret;
   }
 
-  cpp11::warning(
-    "Can't parse \"%s\" as a number unambiguously, returning NA. "
-    "Cast money columns to numeric in the query.",
-    value
-  );
+  // Warn once per column and fetch, in warn_parse_failures().
+  if (n_parse_failures == 0) {
+    first_parse_failure = value;
+  }
+  ++n_parse_failures;
   return NA_REAL;
+}
+
+void PqColumnDataSource::warn_parse_failures(const std::string& name) const {
+  if (n_parse_failures == 0) {
+    return;
+  }
+
+  std::stringstream ss;
+  ss << "Column `" << name << "`: can't parse " << n_parse_failures
+     << " value(s) unambiguously as numbers, returning NA, such as \""
+     << first_parse_failure << "\". "
+     << "For money columns, the format depends on lc_monetary, "
+     << "cast them to numeric in the query.";
+
+  n_parse_failures = 0;
+  first_parse_failure.clear();
+  cpp11::warning(ss.str());
 }
 
 SEXP PqColumnDataSource::fetch_string() const {

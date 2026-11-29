@@ -147,3 +147,40 @@ test_that("numeric and float values are unaffected (#654)", {
     data.frame(a = 1234.5, b = -1e300, c = Inf, d = 1.5)
   )
 })
+
+test_that("unparseable money values warn once per column and fetch (#654)", {
+  con <- postgres_with_lc_monetary("ja_JP.UTF-8")
+  on.exit(dbDisconnect(con))
+
+  sql <- paste(
+    "SELECT (1000 + i)::money AS m, 1::money AS n, (1000 * i)::money AS o",
+    "FROM generate_series(1, 2000) AS i ORDER BY i"
+  )
+  res <- dbSendQuery(con, sql)
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  warnings <- character()
+  df <- withCallingHandlers(
+    dbFetch(res, n = 1500),
+    warning = function(w) {
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_length(warnings, 2)
+  expect_match(
+    warnings[[1]],
+    "Column `m`: can't parse 1500 value",
+    fixed = TRUE
+  )
+  expect_match(warnings[[1]], "1,001", fixed = TRUE)
+  # 1000 * i is ambiguous only up to 999,999.
+  expect_match(warnings[[2]], "Column `o`: can't parse 999 value", fixed = TRUE)
+  expect_true(all(is.na(df$m)))
+  expect_identical(df$n, rep(1, 1500))
+  expect_identical(df$o[1000:1500], 1000 * (1000:1500))
+
+  # The count starts afresh with the next fetch.
+  expect_warning(df <- dbFetch(res), "can't parse 500 value", fixed = TRUE)
+  expect_identical(nrow(df), 500L)
+})
