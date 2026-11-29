@@ -41,7 +41,8 @@ Binary is decided per execution, before it is sent, from the column description:
 
 - Prepared queries (the default) are described with `PQdescribePrepared()` before the first execution,
   so the result OIDs are known when `bind_row()` sends the execution.
-- If every result column has a binary decoder for this server ("binary-eligible", see below), the execution requests binary results.
+- If binary is allowed on the connection and every result column has a binary decoder for this server ("binary-eligible", see below),
+  the execution requests binary results.
   Otherwise the whole result is requested in text format, exactly as today.
 - A statement without result columns requests text; it makes no difference.
 - `immediate = TRUE` stays text (see open question 2).
@@ -113,9 +114,9 @@ This is phase 1 of #632 ("shared parsers"), extended by the format; this work ow
 - The format is decided once per result, at prepare time, so it is constant across all `dbBind()` groups and `dbFetch()` calls.
   `PqResultImpl::_cache` stores it, and the row sink's `begin()` receives it as one more vector,
   `begin(names, oids, fmods, formats, types)`, added in phase 2 on top of #638.
-- For fixed-width binary types, an ALTREP chunk can store values densely, at their native width with a null bitmap,
-  without an offset index or NUL terminators, which makes `Elt` and `Get_region` a load and a byte swap.
-  Variable-width types keep #632's offset layout.
+- How the ALTREP chunk stores values is #632's decision:
+  there, fixed-width values are stored decoded in native form whatever the format,
+  and only variable-width types and `numeric` keep their captured bytes (#632, open question 14).
 
 ### Parameters
 
@@ -190,7 +191,7 @@ Measured with PostgreSQL 16.15 and libpq 16.15 on the same machine over TCP, R 4
   Accumulating `numeric` digits directly into a double gives 0.71 to 0.88, at the cost of last-bit differences (open question 7).
 - The whole `int4` fetch costs about 200 ns per row in either format.
   The hypothesis, not yet profiled, is that single-row mode's one `PGresult` per row dominates; this would cap what binary can save.
-  Chunked rows mode (libpq 17, phase 7 of #632) and the ALTREP chunk remove most of that overhead,
+  Chunked rows mode (libpq 17, phase 7 of #632) and the ALTREP chunk would remove most of that overhead,
   after which decoding is a larger share and binary gains more.
 - R-side memory allocation (`mem_alloc`) is the same in both formats, since the R vectors are the same; libpq's own allocations were not measured.
   On the wire, binary is smaller for most types but larger for `numeric(12,2)` (15.8 versus 11.9 bytes per value).
@@ -202,8 +203,9 @@ Measured with PostgreSQL 16.15 and libpq 16.15 on the same machine over TCP, R 4
   If open question 3 picks a binary decoder, #659's parser is still needed for `immediate = TRUE` and for servers in text mode.
 - #660 (dates): still needed for text results (`immediate = TRUE`, Redshift, fallback);
   binary results get infinity and BC dates right without it.
-- #632 (ALTREP): the chunk stores bytes plus a format flag per column, as that design anticipates under "Text versus binary format".
-  The shared decoders replace its phase 1 parsers.
+- #632 (ALTREP): the shared decoders replace its phase 1 parsers.
+  ALTREP phase 2 handles text only, so connections with `altrep = TRUE` get text results until ALTREP phase 2b,
+  which depends on this work's phase 2 and lifts the restriction.
 - #638 (row sink): `begin()` gains a `formats` vector in phase 2, so sinks can resolve decoders before the first row;
   #638 itself stays as it is.
 
@@ -215,7 +217,9 @@ Each phase is one pull request.
    unit-tested against the server's own output for edge values.
    This phase starts after #659 and #660 merge, so it carries their parsers instead of racing them.
 2. The binary switch: eligibility check after `PQdescribePrepared()`, `resultFormat = 1`, `PQfformat()`-driven decoding,
-   the `formats` argument of the row sink's `begin()`, the connection argument,
+   the `formats` argument of the row sink's `begin()` for every sink that exists by then,
+   a per-connection "binary allowed" flag that the format decision also checks (off for `altrep = TRUE` until ALTREP phase 2b),
+   the connection argument,
    the server detection of open question 1, `Inf` for infinite `timestamp` values in `fix_timezone()`,
    and the differential tests that run the whole suite in both formats, including a check that the format stays constant across `dbBind()` groups,
    on a matrix of server versions (at least 10, 11, 12, 14, 15, and the newest release, covering the boundaries of `float8`, `numeric` infinities, and `"char"`).
