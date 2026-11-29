@@ -126,7 +126,8 @@ but they require the client to know each parameter's type, which today the serve
 
 ### Behavior changes users would see
 
-The fallback limits changes to eligible types; the prototype's differential test pins them down (see "Benchmark").
+The fallback limits changes to eligible types.
+The prototype's differential check found these, and no others, across edge values and 1e5 random values per type (see "Benchmark").
 
 - `float4`: PostgreSQL 12 and later send the shortest decimal that round-trips the `float4`, such as `0.1`,
   which `atof()` reads as the double nearest to 0.1.
@@ -136,13 +137,35 @@ The fallback limits changes to eligible types; the prototype's differential test
   so values lose precision today; binary is exact.
 - `date`, `timestamp`, `timestamptz`: `infinity`, BC dates, and years beyond 9999 become correct in binary,
   independently of #660.
+  For `timestamp` without time zone, `fix_timezone()` (`lubridate::force_tz()`) then turns `Inf` into `NA`, on either path.
+- `timestamptz` in a session time zone whose UTC offset has seconds, such as local mean time before about 1900:
+  `main`'s text parser ignores the seconds of the offset, so text is off by up to 59 seconds; binary is correct, as is text with #660.
+- `timestamptz` in a session time zone with a nonzero offset: rare last-bit differences (at most one ulp, 7 of 1e5 values under `Asia/Kolkata`),
+  because text adds the fraction before subtracting the offset; none in UTC, the default.
 - `bytea`: identical values, without the hex escape and unescape.
 - `timestamptz` no longer depends on the session's `TimeZone` or `DateStyle` for parsing;
   the values were already instants, so results are the same.
 
 ## Benchmark
 
-To be filled in from the prototype on branch `claude/binary-transport-prototype`.
+A throwaway prototype (branch `claude/binary-transport-prototype`, source changes in
+[`binary-transport-bench/prototype.patch`](binary-transport-bench/prototype.patch)) implements the decoders above
+behind an environment variable.
+Setup, scripts, raw results, and the differential check are in [`binary-transport-bench/`](binary-transport-bench/README.md).
+Measured with PostgreSQL 16.15 and libpq 16.15 on the same machine over TCP, R 4.5.3, `dbGetQuery()` of 1e3 to 1e6 rows.
+
+- Binary is faster where text parsing is expensive:
+  `timestamptz` 0.58 to 0.85 of the text time, `float8` 0.65 to 0.89, `bytea` 0.67 to 0.83, `int8` about 0.8 from 1e4 rows,
+  and a wide table of 20 mixed columns 0.72 to 0.81.
+- It makes no difference for `int4`, `date`, `bool`, and text, and is slightly slower for `numeric` (1.05) and `uuid` (up to 1.2),
+  whose decoders build the string that text format delivers ready-made.
+  Accumulating `numeric` digits directly into a double gives 0.71 to 0.88, at the cost of last-bit differences (open question 7).
+- The fetch loop costs about 200 ns per row in either format,
+  because single-row mode allocates one `PGresult` per row; this caps what binary can save.
+  Chunked rows mode (libpq 17, phase 7 of #632) and the ALTREP chunk remove most of that overhead,
+  after which decoding is a larger share and binary gains more.
+- Memory allocation is the same in both formats, since the R vectors are the same.
+- The test suite passes in binary mode except one `float4` expectation in `test-dbWriteTable.R` (open question 4).
 
 ## Relation to other work
 
