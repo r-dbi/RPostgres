@@ -27,8 +27,9 @@
 #' @param host,port Host and port.
 #'   If `NULL`, will be retrieved from `PGHOST` and `PGPORT` env vars.
 #'   If neither the argument, the environment variable, nor a service sets the host,
-#'   libpq connects to a Unix-domain socket in the directory compiled into the libpq that is loaded at run time.
-#'   That directory is `/var/run/postgresql` in the libpq packaged by Debian and Ubuntu,
+#'   libpq connects to `localhost` on Windows.
+#'   On Unix-like systems, it connects to a Unix-domain socket in the directory compiled into the libpq that is loaded at run time.
+#'   That directory is `/var/run/postgresql` in the libpq packaged by some distributions, e.g. Debian and Ubuntu,
 #'   but `/tmp` in a libpq built from the upstream sources,
 #'   such as a PostgreSQL installed from source or some third-party distributions.
 #'   If the server's socket lives elsewhere, `dbConnect()` fails with an error such as
