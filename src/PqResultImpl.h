@@ -96,6 +96,7 @@ private:
 private:
   void check_ready() const;
   void conn_stop(const char* msg) const;
+  [[noreturn]] void result_stop(PGresult* res, const char* msg) const;
 
   void bind();
 
