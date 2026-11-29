@@ -26,6 +26,7 @@ public:
 
 public:
   void close();
+  void deactivate();
 
   bool complete() const;
   bool is_active() const;
