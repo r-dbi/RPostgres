@@ -25,11 +25,10 @@ void clear_deferred_warnings();
 // the first warning becomes an error that unwinds the caller.
 void raise_deferred_warnings();
 
-// Returns and clears all warnings queued by the current call, without signaling.
-// An error raised from C++ carries them in its message,
-// because the entry point that would signal them is not reached,
-// and signaling them before the error would let a warning handler
-// or options(warn = 2) replace the error.
+// Returns and clears all warnings queued by the current call, without
+// signaling. An error raised from C++ carries them in its message, because the
+// entry point that would signal them is not reached, and signaling them before
+// the error would let a warning handler or options(warn = 2) replace the error.
 std::vector<std::string> take_deferred_warnings();
 
 // While an instance lives, defer_warning() drops its warning.

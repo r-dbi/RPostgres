@@ -376,20 +376,13 @@ void DbConnection::result_stop(
     static_cast<R_xlen_t>(warnings.size())
   );
   for (size_t i = 0; i < warnings.size(); ++i) {
-    warnings_sexp[i] = cpp11::r_string(
-      cpp11::safe[Rf_mkCharCE](warnings[i].c_str(), CE_NATIVE)
-    );
+    warnings_sexp[i] =
+      cpp11::r_string(cpp11::safe[Rf_mkCharCE](warnings[i].c_str(), CE_NATIVE));
   }
 
   cpp11::function signal_pq_error =
     cpp11::package("RPostgres")["signal_pq_error"];
-  signal_pq_error(
-    step.c_str(),
-    message,
-    fields,
-    statement_sexp,
-    warnings_sexp
-  );
+  signal_pq_error(step.c_str(), message, fields, statement_sexp, warnings_sexp);
 
   // signal_pq_error() always calls stop(); this is an unreachable fallback.
   cpp11::stop("%s", full.c_str());  // # nocov
