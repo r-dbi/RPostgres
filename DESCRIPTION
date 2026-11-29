@@ -26,6 +26,7 @@ Imports:
     hms (>= 1.0.0),
     lubridate,
     methods,
+    rlang,
     withr
 Suggests: 
     callr,
@@ -33,7 +34,6 @@ Suggests:
     DBItest (>= 1.7.3),
     knitr,
     nanoarrow,
-    rlang,
     rmarkdown,
     testthat (>= 3.0.0)
 LinkingTo: 
@@ -109,7 +109,9 @@ Collate:
     'default.R'
     'export.R'
     'quote.R'
+    'rethrow.R'
     'show_PqConnection.R'
+    'signal_pq_error.R'
     'sqlData_PqConnection.R'
     'tables.R'
     'transactions.R'
