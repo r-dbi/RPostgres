@@ -13,3 +13,12 @@ cleanup: $(SHLIB)
 $(SHLIB): vendor/nanoarrow/nanoarrow.o
 
 vendor/nanoarrow/nanoarrow.o: vendor/nanoarrow/nanoarrow.h
+
+# R's --preclean runs 'make shlib-clean', which removes only $(OBJECTS),
+# so the vendored object, linked via PKG_LIBS, needs its own clean step.
+shlib-clean: nanoarrow-clean
+
+nanoarrow-clean:
+	@rm -f vendor/nanoarrow/nanoarrow.o
+
+.PHONY: nanoarrow-clean
