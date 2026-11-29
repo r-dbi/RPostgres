@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <algorithm>
 #include "PqDataFrame.h"
 #include "PqColumnDataSourceFactory.h"
 

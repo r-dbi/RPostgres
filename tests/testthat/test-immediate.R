@@ -200,3 +200,26 @@ test_that("immediate queries after COPY (#382)", {
   dbAppendTable(con, "test", data.frame(a = 1:3), copy = TRUE)
   expect_error(dbExecute(con, "DROP TABLE pg_temp.test", immediate = TRUE), NA)
 })
+
+test_that("immediate query whose first statement has no columns", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+
+  # The columns of the second statement arrive only during the fetch,
+  # after the result has fixed its columns from the first statement.
+  res <- dbSendQuery(
+    con,
+    "SELECT FROM generate_series(1, 3); SELECT 1 AS a",
+    immediate = TRUE
+  )
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  first <- dbFetch(res, n = 2)
+  expect_equal(dim(first), c(2L, 0L))
+  expect_false(dbHasCompleted(res))
+
+  rest <- dbFetch(res)
+  expect_equal(dim(rest), c(2L, 0L))
+  expect_true(dbHasCompleted(res))
+  expect_equal(dbGetRowCount(res), 4L)
+})

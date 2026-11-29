@@ -29,6 +29,7 @@ class PqResultImpl : boost::noncopyable, public PqResultSource {
     bool initialized_;
     std::vector<std::string> names_;
     std::vector<Oid> oids_;
+    std::vector<int> fmods_;
     std::vector<DATA_TYPE> types_;
     std::vector<bool> known_;
     size_t ncols_;
@@ -40,6 +41,7 @@ class PqResultImpl : boost::noncopyable, public PqResultSource {
     static std::vector<std::string> get_column_names(PGresult* spec);
     static DATA_TYPE get_column_type_from_oid(const Oid type);
     static std::vector<Oid> get_column_oids(PGresult* spec);
+    static std::vector<int> get_column_fmods(PGresult* spec);
     static std::vector<DATA_TYPE> get_column_types(
       const std::vector<Oid>& oids,
       const std::vector<std::string>& names
@@ -76,7 +78,7 @@ public:
   int n_rows_affected();
   void bind(const cpp11::list& params);
   cpp11::list fetch(const int n_max);
-  void fetch_into(PqRowSink& sink, const int n_max);
+  void fetch_into(PqRowSink& sink);
 
   cpp11::list get_column_info();
 
@@ -92,6 +94,7 @@ private:
   cpp11::list peek_first_row();
 
 private:
+  void check_ready() const;
   void conn_stop(const char* msg) const;
 
   void bind();

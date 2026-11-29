@@ -84,6 +84,7 @@ void PqResultImpl::_cache::set(PGresult* spec) {
   initialized_ = true;
   names_ = new_names;
   oids_ = new_oids;
+  fmods_ = get_column_fmods(spec);
   types_ = get_column_types(oids_, names_);
   known_ = get_column_known(oids_);
   ncols_ = names_.size();
@@ -177,6 +178,16 @@ std::vector<Oid> PqResultImpl::_cache::get_column_oids(PGresult* spec) {
     oids.push_back(oid);
   }
   return oids;
+}
+
+std::vector<int> PqResultImpl::_cache::get_column_fmods(PGresult* spec) {
+  std::vector<int> fmods;
+  int ncols_ = PQnfields(spec);
+  fmods.reserve(ncols_);
+  for (int i = 0; i < ncols_; ++i) {
+    fmods.push_back(PQfmod(spec, i));
+  }
+  return fmods;
 }
 
 std::vector<DATA_TYPE> PqResultImpl::_cache::get_column_types(
@@ -302,19 +313,12 @@ void PqResultImpl::bind(const cpp11::list& params) {
 }
 
 cpp11::list PqResultImpl::fetch(const int n_max) {
-  if (!ready_) {
-    cpp11::stop("Query needs to be bound before fetching");
-  }
-
-  cpp11::list out;
-
   if (n_max != 0) {
-    out = fetch_rows(n_max);
-  } else {
-    out = peek_first_row();
+    return fetch_rows(n_max);
   }
 
-  return out;
+  check_ready();
+  return peek_first_row();
 }
 
 cpp11::list PqResultImpl::get_column_info() {
@@ -420,14 +424,16 @@ void PqResultImpl::after_bind(bool params_have_rows) {
 
 cpp11::list PqResultImpl::fetch_rows(const int n_max) {
   PqDataFrameSink sink(cache.names_, n_max, cache.types_);
-  fetch_into(sink, n_max);
+  fetch_into(sink);
 
   cpp11::writable::list ret = sink.get_data();
   add_oids(ret);
   return ret;
 }
 
-void PqResultImpl::fetch_into(PqRowSink& sink, const int n_max) {
+void PqResultImpl::fetch_into(PqRowSink& sink) {
+  check_ready();
+
   if (complete_ && cache.ncols_ == 0) {
     cpp11::warning(
       std::string(
@@ -436,12 +442,12 @@ void PqResultImpl::fetch_into(PqRowSink& sink, const int n_max) {
     );
   }
 
-  // step() has run since the last bind_row(), so the cache is final
-  sink.begin(pSpec_ ? pSpec_ : pRes_, cache.types_);
+  // step() has run since the last bind_row(), see PqRowSink::begin()
+  sink.begin(cache.names_, cache.oids_, cache.fmods_, cache.types_);
 
   // pRes_ holds the next row-bearing result until complete_
   int n = 0;
-  while (!complete_ && (n_max < 0 || n < n_max) && sink.remaining() != 0) {
+  while (!complete_ && sink.remaining() != 0) {
     const int ntuples = PQntuples(pRes_);
     sink.append(pRes_);
     step();
@@ -541,6 +547,12 @@ cpp11::list PqResultImpl::peek_first_row() {
   cpp11::writable::list ret = data.get_data();
   add_oids(ret);
   return ret;
+}
+
+void PqResultImpl::check_ready() const {
+  if (!ready_) {
+    cpp11::stop("Query needs to be bound before fetching");
+  }
 }
 
 void PqResultImpl::conn_stop(const char* msg) const {
