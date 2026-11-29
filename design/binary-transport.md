@@ -66,7 +66,7 @@ The layouts follow the server's `*_send()` functions.
 - `float4`, `float8`: IEEE 754, 4 or 8 bytes (see "Behavior changes" for `float4`).
 - `numeric`: `ndigits`, `weight`, `sign`, `dscale`, then base-10000 digits.
   The special values NaN, `Infinity`, and `-Infinity` (PostgreSQL 14 and later) are signalled in `sign`.
-  To stay bit-identical to today's `atof()`, the decoder writes the decimal digits and calls `strtod()` (see open question 4).
+  To stay bit-identical to today's `atof()`, the decoder writes the decimal digits and calls `strtod()` (see open question 7).
 - `text`, `varchar`, `bpchar`, `name`, `unknown`, `json`: the text itself, in the client encoding, as in text format.
 - `jsonb`: a version byte (1), then the text that `jsonb_out()` would give.
 - `"char"` (OID 18): one byte; the decoder reproduces `charout()`,
@@ -159,6 +159,7 @@ Posted as separate comments on the pull request.
 1. Is binary the default, and how is it switched?
 2. What happens with `immediate = TRUE`?
 3. Does `money` get a binary decoder?
-4. Is the `float4` widening accepted, and how is `numeric` converted?
+4. Is the `float4` widening accepted?
 5. Are parameters sent in binary format too?
 6. Does `oid` keep wrapping until its own fix?
+7. How is binary `numeric` converted to double?
