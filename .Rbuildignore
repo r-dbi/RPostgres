@@ -32,3 +32,5 @@
 ^\.clang-format$
 ^\.ccache$
 ^\.clang-format-ignore$
+^index\.md$
+^README\.Rmd$
