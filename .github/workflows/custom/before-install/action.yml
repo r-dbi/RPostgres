@@ -20,3 +20,18 @@ runs:
         sudo apt-get update
         sudo apt-get install -y tzdata-legacy
       shell: bash
+
+    - name: Generate the locales the money tests use (Linux)
+      # tests/testthat/test-money.R sets lc_monetary to these locales
+      # and skips each one the server lacks.
+      # The server reads the locales when it starts,
+      # so they must exist before ankane/setup-postgres starts it in after-install.
+      # Windows names its locales differently, so the tests skip there.
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get install -y locales
+        for locale in en_US de_DE de_CH fr_FR sv_SE nl_NL pt_BR ja_JP ar_KW; do
+          sudo localedef -i $locale -f UTF-8 $locale.UTF-8
+        done
+        locale -a
+      shell: bash
