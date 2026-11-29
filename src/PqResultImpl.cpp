@@ -466,7 +466,8 @@ bool PqResultImpl::step_run() {
     if (!proceed) {
       pConnPtr_->cancel_query();
       complete_ = TRUE;
-      cpp11::stop("Interrupted.");
+      // Classed like the other errors, carrying a failed cancel's warning.
+      DbConnection::result_stop(NULL, "Interrupted.", NULL);
     }
 
     need_cache_reset = true;
@@ -540,7 +541,7 @@ void PqResultImpl::conn_stop(const char* msg) const {
 }
 
 void PqResultImpl::result_stop(PGresult* res, const char* msg) const {
-  DbConnection::result_stop(res, msg, pConn_);
+  DbConnection::result_stop(res, msg, pConn_, sql_.c_str());
 }
 
 void PqResultImpl::bind() {
@@ -573,7 +574,7 @@ bool PqResultImpl::wait_for_data() {
 
   // update db connection state using data available on the socket
   if (!PQconsumeInput(pConn_)) {
-    cpp11::stop("Failed to consume input from the server");
+    conn_stop("Failed to consume input from the server");
   }
 
   // check if PQgetResult will block before waiting
@@ -587,7 +588,7 @@ bool PqResultImpl::wait_for_data() {
 
   socket = PQsocket(pConn_);
   if (socket < 0) {
-    cpp11::stop("Failed to get connection socket");
+    conn_stop("Failed to get connection socket");
   }
 
   do {
@@ -611,13 +612,16 @@ bool PqResultImpl::wait_for_data() {
       if (SOCKERR == SOCKET_EINTR) {
         return false;
       } else {
-        cpp11::stop("select() failed with error code %d", SOCKERR);
+        // Not a libpq error: no libpq text.
+        std::string msg =
+          "select() failed with error code " + std::to_string(SOCKERR);
+        DbConnection::result_stop(NULL, msg.c_str(), NULL);
       }
     }
 
     // update db connection state using data available on the socket
     if (!PQconsumeInput(pConn_)) {
-      cpp11::stop("Failed to consume input from the server");
+      conn_stop("Failed to consume input from the server");
     }
   } while (PQisBusy(pConn_));  // check if PQgetResult will still block
 

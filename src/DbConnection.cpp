@@ -97,7 +97,7 @@ void DbConnection::cancel_query() {
   //  * the connection is invalid.
   PGcancel* cancel = PQgetCancel(pConn_);
   if (cancel == NULL) {
-    cpp11::stop(std::string("Connection error detected via PQgetCancel()"));
+    conn_stop("Connection error detected via PQgetCancel()");
   }
 
   // PQcancel() actually issues the cancel command to the backend.
@@ -150,7 +150,7 @@ void DbConnection::copy_data(std::string sql, cpp11::list df) {
   PGresult* pInit = PQexec(pConn_, sql.c_str());
   if (PQresultStatus(pInit) != PGRES_COPY_IN) {
     // result_stop() takes ownership of `pInit` (extracts fields, clears).
-    result_stop(pInit, "Failed to initialise COPY", pConn_);
+    result_stop(pInit, "Failed to initialise COPY", pConn_, sql.c_str());
   }
   PQclear(pInit);
 
@@ -175,7 +175,7 @@ void DbConnection::copy_data(std::string sql, cpp11::list df) {
   PGresult* pComplete = PQgetResult(pConn_);
   if (PQresultStatus(pComplete) != PGRES_COMMAND_OK) {
     // result_stop() takes ownership of `pComplete` (extracts fields, clears).
-    result_stop(pComplete, "COPY returned error", pConn_);
+    result_stop(pComplete, "COPY returned error", pConn_, sql.c_str());
   }
   PQclear(pComplete);
 
@@ -289,7 +289,17 @@ void DbConnection::conn_stop(PGconn* conn, const char* msg) {
   result_stop(NULL, msg, conn);
 }
 
-void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
+void DbConnection::result_stop(
+  PGresult* res,
+  const char* msg,
+  PGconn* conn,
+  const char* statement
+) {
+  // Copied first, before any R code runs.
+  const bool has_statement = statement != NULL;
+  const std::string stmt = has_statement ? statement : "";
+  const std::string step = msg;
+
   // The full libpq message, kept for errors that the server did not report.
   // A server error always carries a SQLSTATE; its text arrives in the client
   // encoding, which RPostgres sets to UTF-8. A message that libpq produces
@@ -297,8 +307,12 @@ void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
   // R process, also when libpq wraps it in a result.
   const char* res_msg = res ? PQresultErrorMessage(res) : NULL;
   const bool from_server = res && PQresultErrorField(res, PG_DIAG_SQLSTATE);
-  std::string full = std::string(msg) + " : " +
-                     (res_msg && *res_msg ? res_msg : PQerrorMessage(conn));
+  // Without a result or a connection, the message is the step alone.
+  std::string full = std::string(msg);
+  if (res || conn) {
+    full += " : ";
+    full += res_msg && *res_msg ? res_msg : PQerrorMessage(conn);
+  }
 
   // Copy the libpq diagnostic fields into C++ strings and release `res`
   // before allocating any R object, so that an R error during allocation
@@ -313,6 +327,8 @@ void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
     { "hint", PG_DIAG_MESSAGE_HINT },
     { "detail", PG_DIAG_MESSAGE_DETAIL },
     { "context", PG_DIAG_CONTEXT },
+    { "internal_query", PG_DIAG_INTERNAL_QUERY },
+    { "internal_position", PG_DIAG_INTERNAL_POSITION },
     { "table", PG_DIAG_TABLE_NAME },
     { "column", PG_DIAG_COLUMN_NAME },
     { "datatype", PG_DIAG_DATATYPE_NAME },
@@ -331,6 +347,11 @@ void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
     PQclear(res);
   }
 
+  // Warnings queued during this call, such as a failed PQcancel()
+  // while cleaning up the previous query, travel with the error,
+  // because the entry point never reaches its own raise_deferred_warnings().
+  const std::vector<std::string> warnings = take_deferred_warnings();
+
   // Absent fields are stored as NULL so the R side sees a stable set of names.
   cpp11::writable::list fields(static_cast<R_xlen_t>(n_diag));
   cpp11::writable::strings names(static_cast<R_xlen_t>(n_diag));
@@ -346,11 +367,26 @@ void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
     cpp11::safe[Rf_mkCharCE](full.c_str(), from_server ? CE_UTF8 : CE_NATIVE);
   cpp11::sexp message = cpp11::safe[Rf_ScalarString](message_char);
 
+  cpp11::sexp statement_sexp = R_NilValue;
+  if (has_statement) {
+    cpp11::sexp statement_char =
+      cpp11::safe[Rf_mkCharCE](stmt.c_str(), CE_UTF8);
+    statement_sexp = cpp11::safe[Rf_ScalarString](statement_char);
+  }
+
+  cpp11::writable::strings warnings_sexp(
+    static_cast<R_xlen_t>(warnings.size())
+  );
+  for (size_t i = 0; i < warnings.size(); ++i) {
+    warnings_sexp[i] =
+      cpp11::r_string(cpp11::safe[Rf_mkCharCE](warnings[i].c_str(), CE_NATIVE));
+  }
+
   // Looked up on every call rather than cached in a static,
   // so that a reloaded namespace is honored; this only runs on errors.
   cpp11::function signal_pq_error =
     cpp11::package("RPostgres")["signal_pq_error"];
-  signal_pq_error(msg, message, fields);
+  signal_pq_error(step.c_str(), message, fields, statement_sexp, warnings_sexp);
 
   // signal_pq_error() always calls stop(); this is an unreachable fallback.
   cpp11::stop("%s", full.c_str());  // # nocov
@@ -377,7 +413,7 @@ cpp11::list DbConnection::wait_for_notify(int timeout_secs) {
   while (TRUE) {
     // See if there's a notification waiting, if so return it
     if (!PQconsumeInput(pConn_)) {
-      cpp11::stop("Failed to consume input from the server");
+      conn_stop("Failed to consume input from the server");
     }
     if ((notify = PQnotifies(pConn_)) != NULL) {
       out = cpp11::list(
@@ -396,14 +432,15 @@ cpp11::list DbConnection::wait_for_notify(int timeout_secs) {
 
     // Open DB socket and wait for new data for at most (timeout_secs) seconds
     if ((socket = PQsocket(pConn_)) < 0) {
-      cpp11::stop("Failed to get connection socket");
+      conn_stop("Failed to get connection socket");
     }
     FD_ZERO(&input);
     FD_SET(socket, &input);
     timeval timeout = { 0, 0 };
     timeout.tv_sec = timeout_secs;
     if (select(socket + 1, &input, NULL, NULL, &timeout) < 0) {
-      cpp11::stop("select() on the connection failed");
+      // Not a libpq error: no libpq text.
+      result_stop(NULL, "select() on the connection failed", NULL);
     }
   }
 }
