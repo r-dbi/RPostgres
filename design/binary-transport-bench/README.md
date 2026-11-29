@@ -58,7 +58,7 @@ The test suite runs in either mode with `RPOSTGRES_RESULT_FORMAT=binary Rscript 
 
 Full output: [`diff-output.txt`](diff-output.txt).
 Identical in all edge cases tested:
-bool, int2, int4, oid (incl. wrap-around above 2^31, as on Linux), int8, float8 (incl. denormals, ±0, NaN, ±Inf), numeric (incl. NaN, ±Inf,
+bool, int2, int4, oid (incl. wrap-around above 2^31 - 1, as on Linux and macOS), int8, float8 (incl. denormals, ±0, NaN, ±Inf), numeric (incl. NaN, ±Inf,
 `1e400` → `Inf`, `1e-400` → `0`, negative scale, 50 significant digits), text (incl. UTF-8, 10000 chars), varchar, bpchar, name,
 `"char"` (incl. NUL and high bytes, escaped as `\ooo` as `charout()` does), json, jsonb, bytea (all 256 byte values), uuid, void,
 time (incl. `24:00:00`), timetz, and date/timestamp/timestamptz between years 0001 and 9999 in UTC.
@@ -84,7 +84,7 @@ Differences found:
 - **timestamptz in a session time zone with a nonzero offset**: last-bit rounding differences.
   Text adds the fraction to the local seconds and then subtracts the offset; binary works in UTC.
   `1969-12-31 23:59:59.999999+00` under America/New_York is `-1.0000003385357559e-06` in text and `-9.9999999747524271e-07` in binary.
-  7 of 1e5 random timestamps differ under Asia/Kolkata, by at most 6e-8 seconds (one ulp).
+  7 of 1e5 random timestamps differ under Asia/Kolkata, by up to 6e-8 seconds in this sample (one ulp of the result, up to about 2.4e-7 s for present-day timestamps).
   In UTC (the RPostgres default), there is no difference.
 
 Numeric decoding alternatives (binary mode):

@@ -30,7 +30,7 @@ They avoid formatting on the server and parsing on the client, and they are immu
 - Known problems of the text parsers, each with an open fix:
   - `money` text follows `lc_monetary`, so `atof()` returns 0 for `$1,234.56` (#654, fixed in #659 with a locale-aware parser).
   - `date` and `timestamp` parsers read fixed positions, so `infinity`, BC dates, and years beyond 9999 come back as garbage (#655, fixed in #660).
-  - `oid` is parsed with `atoi()`, which wraps above 2^31 - 1 on Linux and macOS and saturates at `INT_MAX` on Windows (reported in #632).
+  - `oid` is parsed with `atoi()`, which wraps above 2^31 - 1 with a 64-bit `long` (Linux, macOS) and saturates at `INT_MAX` on Windows (reported in #632).
 - `dbConnect()` sets `datestyle` to `iso, mdy` because the timestamp parser depends on it (#287).
 
 ## Design
@@ -68,7 +68,7 @@ The layouts follow the server's `*_send()` functions.
 - `bool`: one byte.
 - `int2`, `int4`: 2 and 4 bytes, both `DT_INT`; told apart by `PQgetlength()` or the OID.
 - `oid`: unsigned 4 bytes.
-  Today's `atoi()` wraps above 2^31 - 1 on Linux and macOS but saturates at `INT_MAX` on Windows,
+  Today's `atoi()` wraps above 2^31 - 1 with a 64-bit `long` (Linux, macOS) but saturates at `INT_MAX` on Windows,
   so reproducing it needs a platform-specific decoder; `oid` is not binary-eligible until it is fixed on both paths (open question 6).
 - `int8`: 8 bytes into `integer64`.
 - `float4`, `float8`: IEEE 754, 4 or 8 bytes (see "Behavior changes" for `float4`).
@@ -128,15 +128,17 @@ but they require the client to know each parameter's type, which today the serve
 - Redshift is based on an old PostgreSQL release and documents only a subset of the protocol.
   Whether it returns binary results for every eligible type, `numeric` in particular, is not verified (no Redshift cluster was available).
 - Other servers that speak the protocol (CockroachDB, YugabyteDB, Materialize, and others) vary in their binary support.
-- Some of them can be recognized from their `server_version`: Redshift reports `8.0.2`, YugabyteDB `11.2-YB-...`.
-  Others, such as CockroachDB (`13.0.0`), report a plain PostgreSQL version, so a version check alone cannot exclude them,
-  and a list of product markers is open-ended.
+- Many of them can be recognized from their `server_version`: Redshift reports `8.0.2`, YugabyteDB `11.2-YB-...`, CockroachDB `13.0.0`
+  (PostgreSQL 10 and later never report three parts).
+  A server that copies PostgreSQL's version format exactly cannot be told apart this way, and a list of product markers is open-ended.
 - A connection argument controls the format (open question 1).
   The default, `"auto"` (decided in open question 1), is binary only when both hold, and text otherwise:
   - `PQserverVersion()` is at least 100000 (PostgreSQL 10), and `PQparameterStatus(conn, "server_version")` matches
     `^[0-9]+(\.[0-9]+)?((devel|alpha|beta|rc)[0-9]*)?( \(.*\))?$`,
     which accepts distribution builds such as `16.4 (Debian 16.4-1.pgdg120+1)` and rejects `11.2-YB-...`;
-  - the server reports no parameter that marks another product, starting with CockroachDB's `crdb_version` (to be verified).
+  - as a second guard, the server reports no parameter that marks another product, starting with CockroachDB's `crdb_version` (to be verified).
+  PostgreSQL builds with extra version text, such as Percona's `17.0 - Percona Server for PostgreSQL ...` or `--with-extra-version`, fall back to text;
+  this errs on the safe side, and users can request binary explicitly.
   `Redshift()` connections always default to text.
   The detection needs no round trip, since libpq receives both values in the `ParameterStatus` messages at connection time.
 - Decoding is driven by `PQfformat()`, so a server that ignores the binary request and sends text stays correct;
@@ -156,15 +158,16 @@ phase 2 adds a server version matrix.
   The binary value is the stored value; the text value is closer to what users typed (open question 4).
 - `float8` on servers before PostgreSQL 12: text output has 15 significant digits unless `extra_float_digits` is raised,
   so values lose precision today; binary is exact.
-- `date`, `timestamptz`: `infinity`, BC dates, and years beyond 9999 become correct in binary, independently of #660;
-  for `timestamp`, BC dates and years beyond 9999 do, and `infinity` after phase 2 (next item).
+- `date`, `timestamp`, `timestamptz`: `infinity`, BC dates, and years beyond 9999 become correct in binary
+  (up to double precision, which loses microseconds in extreme years), independently of #660;
+  for `timestamp` `infinity`, only together with the `fix_timezone()` change of the next item, which ships in the same phase.
 - `timestamp` without time zone, `infinity`: binary decodes `Inf`, but `fix_timezone()` (`lubridate::force_tz()`) turns it into `NA`.
   `main`'s text path returns garbage instead, and with #660 it also ends in `NA`.
-  Keeping `Inf` needs a change in `fix_timezone()`, which phase 2 makes for both paths.
+  Keeping `Inf` needs a change in `fix_timezone()`, which phase 2 makes for both paths, together with the binary switch.
 - `timestamptz` in a session time zone whose UTC offset has seconds, such as local mean time before about 1900:
   `main`'s text parser ignores the seconds of the offset, so text is off by up to 59 seconds; binary is correct, as is text with #660.
 - `timestamptz` in a session time zone with a nonzero offset: rare rounding differences of one ulp of the result,
-  at most 6e-8 seconds for present-day timestamps (7 of 1e5 values under `Asia/Kolkata`),
+  up to about 2.4e-7 seconds for present-day timestamps (7 of 1e5 values under `Asia/Kolkata`, largest observed 6e-8),
   because text adds the fraction before subtracting the offset; none in UTC, the default.
 - `bytea`: identical values, without the hex escape and unescape.
 - `timestamptz` no longer depends on the session's `TimeZone` or `DateStyle` for parsing;
