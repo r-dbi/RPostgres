@@ -221,5 +221,5 @@ Posted as separate comments on the pull request.
 3. Does `money` get a binary decoder?
 4. Is the `float4` widening accepted?
 5. Are parameters sent in binary format too?
-6. Does `oid` keep wrapping until its own fix?
+6. Does `oid` stay on text until its own fix?
 7. How is binary `numeric` converted to double?
