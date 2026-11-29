@@ -203,6 +203,7 @@ double PqColumnDataSource::fetch_real() const {
   }
 
   // Warn once per column and fetch, in warn_parse_failures().
+  // Each fetch builds fresh column sources, so the count starts at zero.
   if (n_parse_failures == 0) {
     first_parse_failure = value;
   }
@@ -222,9 +223,8 @@ void PqColumnDataSource::warn_parse_failures(const std::string& name) const {
      << "For money columns, the format depends on lc_monetary, "
      << "cast them to numeric in the query.";
 
-  n_parse_failures = 0;
-  first_parse_failure.clear();
-  cpp11::warning(ss.str());
+  // Not a format string: the name and the value may contain '%'.
+  cpp11::warning("%s", ss.str().c_str());
 }
 
 SEXP PqColumnDataSource::fetch_string() const {

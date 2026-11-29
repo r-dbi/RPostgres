@@ -184,3 +184,42 @@ test_that("unparseable money values warn once per column and fetch (#654)", {
   expect_warning(df <- dbFetch(res), "can't parse 500 value", fixed = TRUE)
   expect_identical(nrow(df), 500L)
 })
+
+test_that("the warning for unparseable values is not a format string (#654)", {
+  con <- postgres_with_lc_monetary("ja_JP.UTF-8")
+  on.exit(dbDisconnect(con))
+
+  expect_warning(
+    df <- dbGetQuery(con, 'SELECT 1234::money AS "a%s%n%d"'),
+    "Column `a%s%n%d`: can't parse 1 value(s)",
+    fixed = TRUE
+  )
+  expect_identical(df[[1]], NA_real_)
+})
+
+test_that("peeking at the first row does not warn (#654)", {
+  con <- postgres_with_lc_monetary("ja_JP.UTF-8")
+  on.exit(dbDisconnect(con))
+
+  res <- dbSendQuery(
+    con,
+    "SELECT (1000 + i)::money AS m FROM generate_series(1, 3) AS i"
+  )
+  on.exit(dbClearResult(res), add = TRUE, after = FALSE)
+
+  expect_no_warning(df <- dbFetch(res, n = 0))
+  expect_identical(nrow(df), 0L)
+  expect_no_warning(dbColumnInfo(res))
+
+  warnings <- character()
+  df <- withCallingHandlers(
+    dbFetch(res),
+    warning = function(w) {
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_length(warnings, 1)
+  expect_match(warnings, "can't parse 3 value(s)", fixed = TRUE)
+  expect_identical(nrow(df), 3L)
+})

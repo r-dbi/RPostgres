@@ -35,7 +35,11 @@ void DbColumn::finalize(const int n_) {
 }
 
 void DbColumn::warn_type_conflicts(const cpp11::r_string& name) const {
-  source->warn_parse_failures(static_cast<std::string>(name));
+  // Peeking at the first row (dbFetch(n = 0), dbColumnInfo()) parses a row
+  // that it does not return, the column then has no rows.
+  if (n > 0) {
+    source->warn_parse_failures(static_cast<std::string>(name));
+  }
 
   std::set<DATA_TYPE> my_data_types_seen = data_types_seen;
   DATA_TYPE dt = get_last_storage()->get_data_type();
