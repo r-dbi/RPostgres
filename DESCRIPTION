@@ -1,7 +1,7 @@
 Package: RPostgres
 Title: C++ Interface to PostgreSQL
-Version: 1.4.10.9010
-Date: 2026-06-21
+Version: 1.4.10.9021
+Date: 2026-11-28
 Authors@R: c(
     person("Hadley", "Wickham", role = "aut"),
     person("Jeroen", "Ooms", role = "aut"),
@@ -32,18 +32,27 @@ Suggests:
     covr,
     DBItest (>= 1.7.3),
     knitr,
+    nanoarrow,
     rlang,
     rmarkdown,
     testthat (>= 3.0.0)
 LinkingTo: 
     cpp11
-Config/Needs/website: 
-    r-dbi/dbitemplate
 VignetteBuilder: 
-    knitr
-Config/Needs/build: decor
+    knitr,
+    rmarkdown
 Config/autostyle/scope: line_breaks
 Config/autostyle/strict: false
+Config/comment/gha/filter: No PostgreSQL server exists for ARM64 Windows,
+    and the DBItest suite needs a live one -- it connects in
+    tests/testthat/helper-DBItest.R and has no path that skips when the
+    server is absent. ankane/setup-postgres gives up on that runner in
+    about a second.  Drop this filter once PostgreSQL publishes an ARM64
+    Windows server.
+Config/gha/filter: os != "windows-11-arm"
+Config/Needs/build: decor
+Config/Needs/website: r-dbi/dbitemplate
+Config/roxygen2/version: 8.1.1.9000
 Config/testthat/edition: 3
 Encoding: UTF-8
 LazyLoad: true
@@ -105,4 +114,3 @@ Collate:
     'tables.R'
     'transactions.R'
     'utils.R'
-Config/roxygen2/version: 8.0.0.9000
