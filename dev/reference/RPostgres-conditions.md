@@ -31,7 +31,7 @@ are given.
 The first line of the message is the step that failed, such as "Failed
 to fetch row", followed by the server's primary message. Each field
 below that is set follows as an `i` bullet, in place of the `DETAIL:`,
-`HINT:` and `CONTEXT:` lines of libpq's own text:
+`HINT:`, `QUERY:` and `CONTEXT:` lines of libpq's own text:
 
     Error in `dbSendQuery()`:
     ! Failed to fetch row : duplicate key value violates unique constraint "t_pkey"
@@ -41,6 +41,22 @@ below that is set follows as an `i` bullet, in place of the `DETAIL:`,
     i Table: t
     i Constraint: t_pkey
 
+A position is followed by the line of the statement it points into and a
+caret under the character it points to, like the `LINE n:` excerpt of
+libpq's text. A line wider than 60 columns is cut around the caret. An
+error in a statement that the server runs on behalf of the statement
+sent, such as the string run by `EXECUTE` in PL/pgSQL, shows that
+internal statement and the excerpt for its position:
+
+    Error in `dbSendQuery()`:
+    ! Failed to fetch row : relation "nope" does not exist
+    i SQLSTATE: 42P01
+    i Internal query: SELECT * FROM nope
+    i Internal position: 15
+      LINE 1: SELECT * FROM nope
+                            ^
+    i Context: PL/pgSQL function inline_code_block line 1 at EXECUTE
+
 [`conditionMessage()`](https://rdrr.io/r/base/conditions.html) returns
 all of these lines.
 
@@ -48,24 +64,38 @@ all of these lines.
 
 The following fields are attached to the condition object, each `NULL`
 when libpq did not supply a value: `sqlstate`, `detail`, `hint`,
-`position`, `context`, `schema`, `table`, `column`, `datatype`, and
-`constraint`. They map to the corresponding `PG_DIAG_*` fields of
-libpq's `PQresultErrorField()`; `position` is the character offset into
-the statement, as a string. See
+`position`, `internal_query`, `internal_position`, `context`, `schema`,
+`table`, `column`, `datatype`, and `constraint`. They map to the
+corresponding `PG_DIAG_*` fields of libpq's `PQresultErrorField()`;
+`position` is the 1-based character offset into the statement, as a
+string, and `internal_position` the one into `internal_query`. See
 <https://www.postgresql.org/docs/current/errcodes-appendix.html> for the
 codes.
+
+A warning that arises while the failing call runs, such as a failed
+attempt to cancel the previous query, is not signaled but travels with
+an `RPostgres_error`, also one without a code, so that a warning handler
+or `options(warn = 2)` cannot replace the error. An ordinary error,
+listed below, drops such warnings. Such warnings are in the `warnings`
+field, a character vector or `NULL`, and follow the other bullets as
+`i Warning:` bullets.
 
 ## Errors without a code
 
 An error detected by libpq rather than reported by the server, such as a
 lost connection, still carries the `RPostgres_error` class but has no
 `sqlstate`. Its message is the step that failed followed by libpq's
-text, without bullets. A lost connection detected outside of running a
-statement, for instance while quoting, has no call. Errors raised by
+text, with no bullets other than those for warnings. A query interrupted
+while waiting for the server (`"Interrupted."`) and a failure to wait on
+the connection's socket are classed the same way, without libpq's text.
+A lost connection detected outside of running a statement, for instance
+while quoting, has no call. Errors raised by
 [`DBI::dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html), by
 [`postgresImportLargeObject()`](https://rpostgres.r-dbi.org/dev/reference/postgresImportLargeObject.md)
 and
 [`postgresExportLargeObject()`](https://rpostgres.r-dbi.org/dev/reference/postgresExportLargeObject.md),
+by using a connection after
+[`DBI::dbDisconnect()`](https://dbi.r-dbi.org/reference/dbDisconnect.html),
 and by checks of the arguments in R or C++ are ordinary errors without
 these classes and fields.
 

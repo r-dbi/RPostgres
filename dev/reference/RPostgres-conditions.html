@@ -79,7 +79,7 @@ or <code><a href="https://dbi.r-dbi.org/reference/dbBind.html" class="external-l
     <p>The first line of the message is the step that failed, such as "Failed to fetch row",
 followed by the server's primary message.
 Each field below that is set follows as an <code>i</code> bullet,
-in place of the <code>DETAIL:</code>, <code>HINT:</code> and <code>CONTEXT:</code> lines of libpq's own text:</p>
+in place of the <code>DETAIL:</code>, <code>HINT:</code>, <code>QUERY:</code> and <code>CONTEXT:</code> lines of libpq's own text:</p>
 <p></p><div class="sourceCode"><pre><code><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>Error <span class="cf">in</span> <span class="st">`</span><span class="at">dbSendQuery()</span><span class="st">`</span><span class="sc">:</span></span>
 <span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="sc">!</span> Failed to fetch row <span class="sc">:</span> duplicate key value violates unique constraint <span class="st">"t_pkey"</span></span>
 <span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>i SQLSTATE<span class="sc">:</span> <span class="dv">23505</span></span>
@@ -87,26 +87,55 @@ in place of the <code>DETAIL:</code>, <code>HINT:</code> and <code>CONTEXT:</cod
 <span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>i Schema<span class="sc">:</span> public</span>
 <span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a>i Table<span class="sc">:</span> t</span>
 <span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>i Constraint<span class="sc">:</span> t_pkey</span></code></pre><p></p></div>
+<p>A position is followed by the line of the statement it points into
+and a caret under the character it points to,
+like the <code>LINE n:</code> excerpt of libpq's text.
+A line wider than 60 columns is cut around the caret.
+An error in a statement that the server runs on behalf of the statement sent,
+such as the string run by <code>EXECUTE</code> in PL/pgSQL,
+shows that internal statement and the excerpt for its position:</p>
+<p></p><div class="sourceCode"><pre><code><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>Error <span class="cf">in</span> <span class="st">`</span><span class="at">dbSendQuery()</span><span class="st">`</span><span class="sc">:</span></span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="sc">!</span> Failed to fetch row <span class="sc">:</span> relation <span class="st">"nope"</span> does not exist</span>
+<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>i SQLSTATE<span class="sc">:</span> <span class="dv">42</span>P01</span>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a>i Internal query<span class="sc">:</span> SELECT <span class="sc">*</span> FROM nope</span>
+<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>i Internal position<span class="sc">:</span> <span class="dv">15</span></span>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a>  LINE <span class="dv">1</span><span class="sc">:</span> SELECT <span class="sc">*</span> FROM nope</span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>                        <span class="sc">^</span></span>
+<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a>i Context<span class="sc">:</span> PL<span class="sc">/</span>pgSQL <span class="cf">function</span> inline_code_block line <span class="dv">1</span> at EXECUTE</span></code></pre><p></p></div>
 <p><code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">conditionMessage()</a></code> returns all of these lines.</p>
     </div>
     <div class="section level2">
     <h2 id="fields">Fields<a class="anchor" aria-label="anchor" href="#fields"></a></h2>
     <p>The following fields are attached to the condition object,
 each <code>NULL</code> when libpq did not supply a value:
-<code>sqlstate</code>, <code>detail</code>, <code>hint</code>, <code>position</code>, <code>context</code>, <code>schema</code>, <code>table</code>, <code>column</code>, <code>datatype</code>, and <code>constraint</code>.
+<code>sqlstate</code>, <code>detail</code>, <code>hint</code>, <code>position</code>, <code>internal_query</code>, <code>internal_position</code>, <code>context</code>,
+<code>schema</code>, <code>table</code>, <code>column</code>, <code>datatype</code>, and <code>constraint</code>.
 They map to the corresponding <code>PG_DIAG_*</code> fields of libpq's <code>PQresultErrorField()</code>;
-<code>position</code> is the character offset into the statement, as a string.
+<code>position</code> is the 1-based character offset into the statement, as a string,
+and <code>internal_position</code> the one into <code>internal_query</code>.
 See <a href="https://www.postgresql.org/docs/current/errcodes-appendix.html" class="external-link">https://www.postgresql.org/docs/current/errcodes-appendix.html</a> for the codes.</p>
+<p>A warning that arises while the failing call runs,
+such as a failed attempt to cancel the previous query,
+is not signaled but travels with an <code>RPostgres_error</code>, also one without a code,
+so that a warning handler or <code>options(warn = 2)</code> cannot replace the error.
+An ordinary error, listed below, drops such warnings.
+Such warnings are in the <code>warnings</code> field, a character vector or <code>NULL</code>,
+and follow the other bullets as <code>i Warning:</code> bullets.</p>
     </div>
     <div class="section level2">
     <h2 id="errors-without-a-code">Errors without a code<a class="anchor" aria-label="anchor" href="#errors-without-a-code"></a></h2>
     <p>An error detected by libpq rather than reported by the server,
 such as a lost connection,
 still carries the <code>RPostgres_error</code> class but has no <code>sqlstate</code>.
-Its message is the step that failed followed by libpq's text, without bullets.
+Its message is the step that failed followed by libpq's text,
+with no bullets other than those for warnings.
+A query interrupted while waiting for the server (<code>"Interrupted."</code>)
+and a failure to wait on the connection's socket are classed the same way,
+without libpq's text.
 A lost connection detected outside of running a statement,
 for instance while quoting, has no call.
 Errors raised by <code><a href="https://dbi.r-dbi.org/reference/dbConnect.html" class="external-link">DBI::dbConnect()</a></code>, by <code><a href="postgresImportLargeObject.html">postgresImportLargeObject()</a></code> and <code><a href="postgresExportLargeObject.html">postgresExportLargeObject()</a></code>,
+by using a connection after <code><a href="https://dbi.r-dbi.org/reference/dbDisconnect.html" class="external-link">DBI::dbDisconnect()</a></code>,
 and by checks of the arguments in R or C++
 are ordinary errors without these classes and fields.</p>
     </div>
