@@ -4,6 +4,7 @@
 #include "DbResult.h"
 #include "DbColumnStorage.h"
 #include "PqDataFrame.h"
+#include "DeferredWarnings.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -13,6 +14,7 @@
 #include <errno.h>
 #define SOCKERR      errno
 #define SOCKET_EINTR EINTR
+#include <sys/select.h>
 #endif
 
 PqResultImpl::PqResultImpl(
@@ -33,8 +35,6 @@ PqResultImpl::PqResultImpl(
       group_(0),
       groups_(0),
       pRes_(NULL) {
-  LOG_DEBUG << sql;
-
   prepare();
 
   try {
@@ -73,7 +73,6 @@ void PqResultImpl::_cache::set(PGresult* spec, bool enforce_result) {
   std::vector<Oid> new_oids = get_column_oids(spec);
 
   if (initialized_ || new_names.size() == 0) {
-    LOG_VERBOSE;
     if (names_.size() != 0 && new_names.size() != 0 && names_ != new_names) {
       cpp11::stop("Multiple queries must use the same column names.");
     }
@@ -90,11 +89,7 @@ void PqResultImpl::_cache::set(PGresult* spec, bool enforce_result) {
   known_ = get_column_known(oids_);
   ncols_ = names_.size();
 
-  LOG_DEBUG << nparams_;
-
-  for (int i = 0; i < nparams_; ++i) {
-    LOG_VERBOSE << PQparamtype(spec, i);
-  }
+  for (int i = 0; i < nparams_; ++i) {}
 }
 
 std::vector<std::string> PqResultImpl::_cache::get_column_names(
@@ -198,7 +193,6 @@ std::vector<DATA_TYPE> PqResultImpl::_cache::get_column_types(
 
     DATA_TYPE data_type = get_column_type_from_oid(oid);
     if (data_type == DT_UNKNOWN) {
-      LOG_INFO << "Unknown field type (" << oid << ") in column " << names[i];
       data_type = DT_STRING;
     }
 
@@ -230,21 +224,18 @@ void PqResultImpl::prepare() {
     return;
   }
 
-  LOG_DEBUG << sql_;
-
   // Prepare query
   PGresult* prep = PQprepare(pConn_, "", sql_.c_str(), 0, NULL);
   if (PQresultStatus(prep) != PGRES_COMMAND_OK) {
-    PQclear(prep);
-    conn_stop("Failed to prepare query");
+    // result_stop() takes ownership of `prep` (extracts fields, then PQclears).
+    result_stop(prep, "Failed to prepare query");
   }
   PQclear(prep);
 
   // Retrieve query specification
   PGresult* spec = PQdescribePrepared(pConn_, "");
   if (PQresultStatus(spec) != PGRES_COMMAND_OK) {
-    PQclear(spec);
-    conn_stop("Failed to retrieve query result metadata");
+    result_stop(spec, "Failed to retrieve query result metadata");
   }
 
   pSpec_ = spec;
@@ -278,17 +269,15 @@ int PqResultImpl::n_rows_affected() {
 }
 
 void PqResultImpl::bind(const cpp11::list& params) {
-  LOG_DEBUG << params.size();
-
   if (immediate_ && params.size() > 0) {
     cpp11::stop("Immediate query cannot be parameterized.");
   }
 
   if (params.size() != cache.nparams_) {
     cpp11::stop(
-      "Query requires %i params; %i supplied.",
+      "Query requires %i params; %ld supplied.",
       cache.nparams_,
-      params.size()
+      static_cast<long>(params.size())
     );
   }
 
@@ -313,8 +302,6 @@ void PqResultImpl::bind(const cpp11::list& params) {
 }
 
 cpp11::list PqResultImpl::fetch(const int n_max) {
-  LOG_DEBUG << n_max;
-
   if (!ready_) {
     cpp11::stop("Query needs to be bound before fetching");
   }
@@ -364,15 +351,12 @@ void PqResultImpl::set_params(const cpp11::list& params) {
 }
 
 bool PqResultImpl::bind_row() {
-  LOG_VERBOSE << "groups: " << group_ << "/" << groups_;
-
   if (group_ >= groups_) {
     // Multi-statement support for immediate queries
     return immediate_;
   }
 
   if (ready_ || group_ > 0) {
-    LOG_VERBOSE;
     DbConnection::finish_query(pConn_);
   }
 
@@ -436,23 +420,17 @@ void PqResultImpl::after_bind(bool params_have_rows) {
 }
 
 cpp11::list PqResultImpl::fetch_rows(const int n_max, int& n) {
-  LOG_DEBUG << n_max << "/" << n;
-
   n = (n_max < 0) ? 100 : n_max;
 
   PqDataFrame data(this, cache.names_, n_max, cache.types_);
 
   if (complete_ && data.get_ncols() == 0) {
-    cpp11::warning(
-      std::string(
-        "Don't need to call dbFetch() for statements, only for queries"
-      )
+    defer_warning(
+      "Don't need to call dbFetch() for statements, only for queries"
     );
   }
 
   while (!complete_) {
-    LOG_VERBOSE << nrows_ << "/" << n;
-
     data.set_col_values();
     step();
     nrows_++;
@@ -461,22 +439,17 @@ cpp11::list PqResultImpl::fetch_rows(const int n_max, int& n) {
     }
   }
 
-  LOG_VERBOSE << nrows_;
   cpp11::writable::list ret = data.get_data();
   add_oids(ret);
   return ret;
 }
 
 void PqResultImpl::step() {
-  LOG_VERBOSE;
-
   while (step_run())
     ;
 }
 
 bool PqResultImpl::step_run() {
-  LOG_VERBOSE;
-
   if (pRes_) {
     PQclear(pRes_);
     pRes_ = NULL;
@@ -484,12 +457,8 @@ bool PqResultImpl::step_run() {
 
   bool need_cache_reset = false;
 
-  LOG_VERBOSE << data_ready_;
-
   // Check user interrupts while waiting for the data to be ready
   if (!data_ready_) {
-    LOG_VERBOSE;
-
     bool proceed = wait_for_data();
 
     data_ready_ = true;
@@ -497,7 +466,8 @@ bool PqResultImpl::step_run() {
     if (!proceed) {
       pConnPtr_->cancel_query();
       complete_ = TRUE;
-      cpp11::stop("Interrupted.");
+      // Classed like the other errors, carrying a failed cancel's warning.
+      DbConnection::result_stop(NULL, "Interrupted.", NULL);
     }
 
     need_cache_reset = true;
@@ -505,19 +475,13 @@ bool PqResultImpl::step_run() {
 
   pRes_ = PQgetResult(pConn_);
 
-  LOG_VERBOSE;
-
   // We're done, but we need to call PQgetResult until it returns NULL
   if (PQresultStatus(pRes_) == PGRES_TUPLES_OK) {
-    LOG_VERBOSE;
-
     step_done();
     return true;
   }
 
   if (pRes_ == NULL) {
-    LOG_VERBOSE;
-
     complete_ = true;
     return false;
   }
@@ -525,9 +489,10 @@ bool PqResultImpl::step_run() {
   ExecStatusType status = PQresultStatus(pRes_);
 
   if (status == PGRES_FATAL_ERROR) {
-    PQclear(pRes_);
+    PGresult* res = pRes_;
     pRes_ = NULL;
-    conn_stop("Failed to fetch row");
+    // result_stop() takes ownership of `res` (extracts fields, then PQclears).
+    result_stop(res, "Failed to fetch row");
     return false;
   }
 
@@ -536,19 +501,15 @@ bool PqResultImpl::step_run() {
   }
 
   if (status == PGRES_SINGLE_TUPLE) {
-    LOG_VERBOSE;
     return false;
   }
 
-  LOG_VERBOSE;
   return step_done();
 }
 
 bool PqResultImpl::step_done() {
   char* tuples = PQcmdTuples(pRes_);
-  LOG_VERBOSE << tuples;
   rows_affected_ += atoi(tuples);
-  LOG_VERBOSE << rows_affected_;
 
   ++group_;
   data_ready_ = false;
@@ -559,7 +520,6 @@ bool PqResultImpl::step_done() {
     complete_ = true;
   }
 
-  LOG_VERBOSE << "group: " << group_ << ", more_params: " << more_params;
   return more_params;
 }
 
@@ -580,6 +540,10 @@ void PqResultImpl::conn_stop(const char* msg) const {
   DbConnection::conn_stop(pConn_, msg);
 }
 
+void PqResultImpl::result_stop(PGresult* res, const char* msg) const {
+  DbConnection::result_stop(res, msg, pConn_, sql_.c_str());
+}
+
 void PqResultImpl::bind() {
   bind(cpp11::list());
 }
@@ -591,7 +555,6 @@ void PqResultImpl::add_oids(cpp11::writable::list& data) const {
   auto is_without_tz = cpp11::writable::logicals(cache.types_.size());
   for (size_t i = 0; i < cache.types_.size(); ++i) {
     bool set = (cache.types_[i] == DT_DATETIME);
-    LOG_VERBOSE << "is_without_tz[" << i << "]: " << set;
     is_without_tz[i] = set;
   }
   data.attr("without_tz") = is_without_tz;
@@ -605,15 +568,13 @@ PGresult* PqResultImpl::get_result() {
 // see https://www.postgresql.org/docs/current/static/libpq-async.html
 // Returns `false` if an interrupt was detected
 bool PqResultImpl::wait_for_data() {
-  LOG_DEBUG << pConnPtr_->is_check_interrupts();
-
   if (!pConnPtr_->is_check_interrupts()) {
     return true;
   }
 
   // update db connection state using data available on the socket
   if (!PQconsumeInput(pConn_)) {
-    cpp11::stop("Failed to consume input from the server");
+    conn_stop("Failed to consume input from the server");
   }
 
   // check if PQgetResult will block before waiting
@@ -627,12 +588,10 @@ bool PqResultImpl::wait_for_data() {
 
   socket = PQsocket(pConn_);
   if (socket < 0) {
-    cpp11::stop("Failed to get connection socket");
+    conn_stop("Failed to get connection socket");
   }
 
   do {
-    LOG_DEBUG;
-
     // wait for any traffic on the db connection socket but no longer than 1s
     timeval timeout = { 0, 0 };
     timeout.tv_sec = 1;
@@ -641,30 +600,28 @@ bool PqResultImpl::wait_for_data() {
     const int nfds = socket + 1;
     ret = select(nfds, &input, NULL, NULL, &timeout);
     if (ret == 0) {
-      LOG_DEBUG;
-
       // timeout reached - check user interrupt
       try {
         // FIXME: Do we even need this?
         cpp11::check_user_interrupt();
       } catch (...) {
-        LOG_DEBUG;
         return false;
       }
     } else if (ret < 0) {
       // caught interrupt in select()
       if (SOCKERR == SOCKET_EINTR) {
-        LOG_DEBUG;
         return false;
       } else {
-        LOG_DEBUG;
-        cpp11::stop("select() failed with error code %d", SOCKERR);
+        // Not a libpq error: no libpq text.
+        std::string msg =
+          "select() failed with error code " + std::to_string(SOCKERR);
+        DbConnection::result_stop(NULL, msg.c_str(), NULL);
       }
     }
 
     // update db connection state using data available on the socket
     if (!PQconsumeInput(pConn_)) {
-      cpp11::stop("Failed to consume input from the server");
+      conn_stop("Failed to consume input from the server");
     }
   } while (PQisBusy(pConn_));  // check if PQgetResult will still block
 

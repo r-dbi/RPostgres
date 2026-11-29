@@ -1,7 +1,9 @@
 #include "pch.h"
+#include <sstream>
 #include "DbColumn.h"
 #include "DbColumnDataSource.h"
 #include "DbColumnStorage.h"
+#include "DeferredWarnings.h"
 
 DbColumn::DbColumn(
   DATA_TYPE dt,
@@ -75,7 +77,7 @@ void DbColumn::warn_type_conflicts(const cpp11::r_string& name) const {
     ss << format_data_type(*it);
   }
 
-  cpp11::warning(ss.str());
+  defer_warning(ss.str());
 }
 
 DbColumn::operator SEXP() const {

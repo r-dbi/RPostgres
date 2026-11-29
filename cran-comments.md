@@ -1,4 +1,4 @@
-RPostgres 1.4.8
+RPostgres 1.4.10
 
 ## Cran Repository Policy
 
