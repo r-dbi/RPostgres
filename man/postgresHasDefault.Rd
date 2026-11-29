@@ -13,11 +13,41 @@ postgresDefault(...)
 \item{...}{Additional arguments passed on to \code{\link[DBI:dbConnect]{dbConnect()}}}
 }
 \description{
-RPostgres examples and tests connect to a default database via \verb{dbConnect(}\code{\link[=Postgres]{Postgres()}}\verb{)}.
-This function checks if that database is available, and if not, displays an informative message.
+RPostgres examples and tests connect to a default database via
+\code{postgresDefault()}.
+\code{postgresHasDefault()} checks if that database is available,
+and if not, displays an informative message.
 
 \code{postgresDefault()} works similarly but returns a connection on success and throws a testthat skip condition on failure,
 making it suitable for use in tests.
+}
+\details{
+Both functions first call \verb{dbConnect(}\code{\link[=Postgres]{Postgres()}}\verb{, ...)},
+which leaves every unset connection parameter to libpq:
+the \code{PGHOST}, \code{PGPORT}, \code{PGUSER}, \code{PGPASSWORD}, \code{PGDATABASE}
+and other \verb{PG*} environment variables, \verb{~/.pgpass},
+and the defaults libpq was built with.
+See \url{https://www.postgresql.org/docs/current/libpq-envars.html}.
+
+The libpq that RPostgres uses may look for the local server's socket
+in another directory than the server and \code{psql} use,
+for instance \verb{/tmp} instead of \verb{/var/run/postgresql}.
+If that first attempt fails and no host is given,
+neither in \code{...} (\code{host}, \code{hostaddr}, \code{service})
+nor in the \code{PGHOST}, \code{PGHOSTADDR} or \code{PGSERVICE} environment variables,
+both functions also try, in this order:
+\itemize{
+\item the socket directories \verb{/var/run/postgresql}, \verb{/private/tmp} and \verb{/tmp},
+each only if it holds a socket file for the port,
+\item \code{host = "localhost"}.
+}
+
+Other PostgreSQL clients, such as sqlx for Rust and pgx for Go,
+look for the local server in the same places.
+These extra attempts are not made on Windows,
+where libpq connects to \code{localhost} by default.
+Unlike \code{dbConnect()}, which is fully deterministic,
+these functions are meant for examples and tests only.
 }
 \examples{
 if (postgresHasDefault()) {

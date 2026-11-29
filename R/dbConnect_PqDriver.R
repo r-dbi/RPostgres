@@ -25,7 +25,11 @@
 #'   If `NULL`, will be retrieved from `PGUSER` and `PGPASSWORD` envvars, or from the appropriate line in `~/.pgpass`.
 #'   See <https://www.postgresql.org/docs/current/libpq-pgpass.html> for more details.
 #' @param host,port Host and port.
-#'   If `NULL`, will be retrieved from `PGHOST` and `PGPORT` env vars.
+#'   If `NULL`, will be retrieved from `PGHOST` and `PGPORT` env vars,
+#'   or left to the defaults libpq was built with.
+#'   `dbConnect()` makes a single attempt with exactly these parameters;
+#'   [postgresDefault()] and [postgresHasDefault()], meant for examples and tests,
+#'   also look for a local server in other places.
 #' @param service Name of service to connect as.
 #'   If `NULL`, will be ignored.
 #'   Otherwise, connection parameters will be loaded from the pg_service.conf file and used.
