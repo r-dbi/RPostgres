@@ -1,20 +1,21 @@
 #' @rdname postgres-query
 #' @usage NULL
 dbBind_PqResult <- function(res, params, ...) {
-  # A stream passed as `params` to dbSendQueryArrow() or dbGetQueryArrow()
-  # reaches this method unconverted, and its names are those of its methods.
+  # A stream passed to dbBind() directly is not converted,
+  # and its names are those of its methods.
+  # dbSendQuery() binds a stream in `params` with dbBindArrow() instead.
   if (inherits(params, "nanoarrow_array_stream")) {
     stopc(
-      "`params` must not be a nanoarrow stream here: ",
-      "bind a stream with `dbBindArrow()` after `dbSendQueryArrow()`."
+      "`params` must not be a nanoarrow stream in `dbBind()`: ",
+      "bind a stream with `dbBindArrow()` instead."
     )
   }
   if (!is.null(names(params))) {
     stopc(
       "`params` must not be named: ",
       "RPostgres matches parameters to $1, $2, ... by position. ",
-      "Remove the names with `unname()`, ",
-      "for `dbBindArrow()` by calling `unname()` on the data frame ",
+      "Remove the names with `unname()`. ",
+      "For `dbBindArrow()`, call `unname()` on the data frame ",
       "before `nanoarrow::as_nanoarrow_array_stream()`."
     )
   }
