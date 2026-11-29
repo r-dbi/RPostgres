@@ -18,6 +18,14 @@ The type mapping follows three rules:
 - Unknown data types become lists of raw vectors (blobs) holding the bytes libpq delivered.
 - "Exciting" data types get an S3 class that lets conversion methods look at the underlying storage.
 
+Two switches control the change (see open questions 5 and 6):
+
+- `altrep`: whether columns are lazy ALTREP vectors backed by the chunk;
+- `type_mapping`: whether the new type mapping applies; it defaults to `"v2"` when `altrep = TRUE` and to `"legacy"` otherwise.
+
+With `altrep = TRUE, type_mapping = "legacy"`, `dbFetch()` returns the same values and classes as today, only lazily.
+This is what makes the existing test suite usable for the ALTREP machinery.
+
 ## The data type problem today
 
 What users run into, by issue:
@@ -29,8 +37,13 @@ What users run into, by issue:
     so `vctrs::vec_c()` and many tidyverse verbs fail after `dplyr::collect()`.
 - #444: arrays such as `varchar[]` arrive as class `pq__varchar` holding the text literal `{a,b}`,
   and users parse it by hand.
-- #132: extension types such as PostGIS `geometry` need a hook so that other packages can convert them.
-- #182: `bigint` can only be set per connection, and it is applied as an R post-processing step.
+- #132 (closed in 2017): extension types such as PostGIS `geometry` need a hook so that other packages can convert them;
+  today that hook is only the `pq_<typname>` class over character.
+- #182 (closed as completed) asked for `bigint` per query.
+  The maintainer closed it with:
+  "Now that we have ALTREP it feels more prudent to focus efforts on providing an ALTREP-based view on the data
+  returned from the database, with conversion as necessary after fetching."
+  This design is that view; it does not add a per-query `bigint` argument.
 - #539 (open PR, fixes #526): types are taken from `PQdescribePrepared()` and enforced,
   although some servers only resolve the result types at execution time.
 
@@ -39,21 +52,28 @@ What users run into, by issue:
 How it works on `main` today:
 
 - `dbSendQuery()` calls `result_create()`, which constructs `PqResultImpl`.
-  - Unless `immediate = TRUE`, the statement is prepared with `PQprepare()`
+  - Unless `immediate = TRUE`, the statement is prepared as the **unnamed statement** `""` with `PQprepare()`
     and described with `PQdescribePrepared()`; the description seeds the column cache (names, OIDs, `DATA_TYPE`s).
   - Without parameters, the query is sent right away;
-    otherwise `dbBind()` sends one execution per parameter row ("group").
+    otherwise `dbBind()` sends one execution per parameter row ("group"),
+    each with `PQsendQueryPrepared(conn, "", ...)` on the same unnamed statement.
 - Every execution is sent with `PQsendQueryPrepared(..., resultFormat = 0)` or `PQsendQuery()`,
   so results are always in **text format**.
 - Right after sending, `PQsetSingleRowMode()` is called.
   - Every row arrives as its own `PGresult` with status `PGRES_SINGLE_TUPLE`, followed by a zero-row `PGRES_TUPLES_OK`.
   - `PqResultImpl::step()` holds exactly one `PGresult` (`pRes_`) at a time and clears it before getting the next one.
-  - `wait_for_data()` polls the socket with `select()` and checks for interrupts once a second.
+- Interrupts:
+  - `wait_for_data()` runs only before the first result of each execution,
+    and it returns at once unless the connection was opened with `check_interrupts = TRUE` (default `FALSE`).
+    In that case it polls the socket with `select()` and checks for interrupts once a second.
+  - While rows are copied, `DbDataFrame::advance()` calls `cpp11::check_user_interrupt()` every 1024 rows.
 - `fetch_rows()` builds a `PqDataFrame` (a `DbDataFrame` with a `PqColumnDataSourceFactory`).
   - Per row, each `DbColumn` asks its `PqColumnDataSource` to parse row 0 of the current `PGresult`
     (`atoi()`, `atof()`, `boost::lexical_cast<int64_t>`, hand-written date and timestamp parsers, `PQunescapeBytea()`).
-  - `DbColumnStorage` writes into a preallocated R vector of `n` rows, or, for `n = -1`,
-    a vector of 100 rows that is reallocated with doubled capacity.
+  - For finite `n`, `DbColumnStorage` writes into one preallocated R vector of `n` rows.
+  - For `n = -1`, it starts with a block of 100 rows; when a block is full, a new block of twice the capacity is chained,
+    and `DbColumn::operator SEXP()` copies all blocks into a final vector of the exact length.
+    The peak is therefore about two to three times the final column size.
   - The value is parsed and copied immediately; nothing of the `PGresult` survives the row.
 - Type inference is static, from the OID, in `PqResultImpl::_cache::get_column_type_from_oid()`:
   - `int2`, `int4`, `oid` → `DT_INT` (note: `oid` is unsigned 32-bit and overflows `atoi()` above 2^31 - 1).
@@ -69,62 +89,107 @@ How it works on `main` today:
   - `finalize_types()` sets class `pq_<typname>` on unknown columns, using the `conn@typnames` snapshot.
   - `fix_timezone()` calls `lubridate::with_tz()` and `force_tz()` for timestamps.
   - Every one of these steps allocates a new vector, so all of them must move or change for columns to stay lazy.
+- The type snapshot `conn@typnames` is an S4 slot, filled from R by a `pg_type` query at the end of `dbConnect()`.
+  Slots are copied by value, so C++ code inside `result_create()` cannot update it.
 - `dbColumnInfo()` reports `name`, `type` (the SEXP type), `.oid`, `.known`, and `.typname` from the same snapshot.
-- The minimum libpq is 9.0 (checked in `configure`), and `DESCRIPTION` says `R (>= 3.1.0)`.
+- `configure` accepts libpq 9.0, but `PQsetSingleRowMode()` exists only since libpq 9.2,
+  so 9.2 is the real minimum today.
+  `DESCRIPTION` says `R (>= 3.1.0)`.
 
 ## Design overview
 
 ### Data flow
 
-1. `dbFetch(res, n)` calls into `PqResultImpl`, which drains libpq until it has `n` rows
-   (or all rows for `n = -1`, or until the last execution of the last parameter group is done).
-2. The contents of every `PGresult` are appended to one **chunk**, a C++ owner object created for this `dbFetch()` call.
-3. When the drain stops, the chunk is frozen; it is never appended to again.
-4. For each column, an ALTREP vector is created whose `data1` slot is an external pointer to the chunk
-   and whose `data2` slot is `NULL` until the column is materialized.
-5. The data frame is assembled from these columns with compact row names `c(NA, -n)`.
-6. The next `dbFetch()` call creates a new chunk; chunks never share state.
+1. `dbFetch(res, n)` calls `PqResultImpl::fetch_into(sink, n)` with an ALTREP sink (see "Row sink").
+2. `fetch_into()` drains libpq until the sink has `n` rows
+   (or all rows for `n = -1`, or until the last execution of the last parameter group is done),
+   passing every `PGresult` to `sink.append()`.
+3. The sink copies the cell bytes of each `PGresult` into one **chunk**, an owner object created for this `dbFetch()` call.
+4. When the drain stops, the chunk is frozen; it is never appended to again.
+   Freezing computes per-column summaries (null count, `int8` range checks, see below).
+5. For each column, an ALTREP vector is created that references the chunk (see "ALTREP instances").
+6. The data frame is assembled from these columns with compact row names `c(NA, -n)`.
+7. The next `dbFetch()` call creates a new chunk; chunks never share state.
 
-The chunk holds a `std::shared_ptr` count, one per column plus one transient reference during the fetch.
-The external pointer finalizer of each column drops its reference;
-the last one frees the chunk and everything it holds.
+### Row sink (done by the Arrow effort)
 
-### What the chunk holds
+The parallel native Arrow effort, modeled on RSQLite, needs the same seam in the fetch path.
+It builds the interface in its own behavior-neutral pull request off `main`, on branch `claude/fetch-row-sink`,
+and ALTREP phase 2 builds on it.
+The agreed interface is `src/PqRowSink.h`:
+
+```cpp
+class PqRowSink {
+public:
+  virtual void begin(const PGresult* spec, const std::vector<DATA_TYPE>& types) {}
+  virtual void append(const PGresult* res) = 0;
+  virtual int remaining() const = 0;
+};
+```
+
+and `PqResultImpl::fetch_into(PqRowSink& sink, int n_max)` drives it.
+
+- Constraints:
+  - `append()` gets the whole `PGresult`, which may hold several rows in chunked rows mode.
+  - The sink never owns the `PGresult`; it copies what it needs before `append()` returns.
+  - `begin()` runs after the type cache is final, so the sink can rely on the OIDs and types it receives.
+- The existing `PqDataFrame` becomes the legacy sink; the ALTREP sink and an Arrow builder are two more.
+- The ALTREP sink copies at most `remaining()` rows of each `PGresult`.
+  In single-row mode every `PGresult` holds one row, so nothing is left over.
+  Chunked rows mode can deliver more rows than `remaining()`;
+  the interface as agreed has no first-row argument for `append()`,
+  so phase 7 (chunked rows mode) must extend it, for example with `append(res, first_row)`,
+  in agreement with the Arrow effort.
+- The interrupt check every 1024 rows lived in `DbDataFrame::advance()`, which the ALTREP sink does not use.
+  The ALTREP sink calls `cpp11::check_user_interrupt()` itself, every 1024 copied rows,
+  so the behavior does not depend on what `fetch_into()` does.
+  If the check throws, the chunk is unreferenced R memory (see "Chunk layout") and is reclaimed by the next garbage collection;
+  the C++ objects of the sink are destroyed by normal stack unwinding.
+  What happens to the result itself after an interrupt is unchanged from today.
+
+### Chunk layout
 
 The chunk holds, for each column, the values exactly as libpq delivered them (text format bytes),
-plus the metadata needed to interpret them:
+plus the metadata needed to interpret them.
+All bulk memory is owned by R objects, so that R's garbage collector sees it (see open question 7).
 
-- column names, OIDs, `PQfmod()` type modifiers, and the resolved type descriptor (see below);
-- the number of rows;
-- per column, a contiguous byte buffer, an offsets array, and a null bitmap.
+- The chunk is an R list, the **owner**, with one element per column and one element for metadata.
+- Per column:
+  - data blocks: `RAWSXP` vectors of 256 KiB, filled sequentially;
+    a cell larger than a quarter block gets a block of its own, so no cell spans two blocks;
+  - an index: one 64-bit start offset per row into the virtual concatenation of the blocks,
+    stored in a `RAWSXP` and grown by doubling during the fetch (trimmed at freeze);
+  - a null bitmap (one bit per row) and the null count;
+  - a small array of block start offsets, so that row `i` maps to its block by binary search,
+    and sequential access (`Get_region`) walks blocks without searching.
+- Each cell is copied with its NUL terminator, so the existing NUL-terminated parsers
+  (`strtol()`, `strtod()`, the date and timestamp parsers) work on chunk bytes without a length-aware rewrite.
+  The length of a cell is the difference of two consecutive offsets minus one.
+- Metadata: column names, OIDs, `PQfmod()` type modifiers, the resolved type descriptors, the row count,
+  and the per-column freeze summaries.
+- The chunk does not reference `PGconn`, `DbConnection`, or `PqResultImpl`.
 
-The chunk **copies** the cell bytes out of each `PGresult` and then clears the `PGresult` (recommended, see open questions).
+The chunk **copies** cell bytes and does not keep `PGresult`s (see open question 8).
 In single-row mode, keeping one `PGresult` per row is not viable:
-every `PGresult` allocates its own memory blocks (at least about 2 KB in current libpq),
+we expect every `PGresult` to allocate at least one memory block of about 2 KB (libpq's result block size),
 so a million retained rows would cost gigabytes before a single value is used.
-A columnar copy is a `memcpy()` per cell, costs a few bytes of overhead per value,
-and makes `Elt` and `Get_region` cache-friendly.
-With chunked rows mode (below) the chunk may instead keep the `PGresult`s and index into them,
-which avoids the copy; this stays an internal detail behind the chunk interface.
-
-The chunk does not reference `PGconn`, `DbConnection`, or `PqResultImpl`.
-libpq guarantees that a `PGresult` stays valid after its connection is closed, and the copied buffers do not need libpq at all.
+We expect the copy to be cheap compared to network transfer and to the per-row `PQgetResult()` call; benchmarks will tell.
 
 ### Draining libpq: single-row and chunked rows mode
 
-- Today: `PQsetSingleRowMode()`, available since libpq 9.2.
-  The design keeps it as the fallback for every libpq version the package supports.
+- Today: `PQsetSingleRowMode()`, which requires libpq ≥ 9.2.
+  The design keeps it as the fallback for every libpq version the package supports,
+  and `configure` should be corrected to require 9.2.
 - libpq 17 adds `PQsetChunkedRowsMode(conn, chunk_size)`, with results of status `PGRES_TUPLES_CHUNK`
   that hold up to `chunk_size` rows each.
-  - `configure` and `configure.win` detect it with a compile test, or with the `LIBPQ_HAS_CHUNK_MODE` macro that libpq 17 defines.
-  - When available, the drain uses chunked rows mode with a chunk size of `min(n, 10000)` rows for finite `n`, and 10000 otherwise.
-  - Rows beyond `n` that arrive in the last `PGresult` are kept in a carry-over buffer of `PqResultImpl`
-    and become the first rows of the next `dbFetch()` chunk.
-  - Chunked rows mode cuts the per-row `PGresult` allocation and the per-row `PQgetResult()` call.
-    It does not change the result, so both modes must produce identical data frames.
-- No requirement on libpq ≥ 17; it is an optional speedup.
-- Interrupt checking stays as it is: `wait_for_data()` before each `PQgetResult()`, plus a check every 1024 rows.
-  On interrupt, the query is cancelled and the partially filled chunk is discarded.
+  - The mode is set right after sending the query, before `n` of the first `dbFetch()` is known,
+    so the chunk size is fixed (proposed: 1000 rows, tuned by benchmarks).
+  - Rows of a `PGresult` beyond `remaining()` stay in a carry-over held by `PqResultImpl`,
+    and become the first rows of the next `dbFetch()`; see "Row sink" for the interface extension this needs.
+  - Detection is build-time only: `configure` and `configure.win` check for `PQsetChunkedRowsMode()` with a compile and link test.
+    A binary built against libpq 17 needs libpq ≥ 17 at run time, like any binary linked against a newer shared library;
+    a run-time `PQlibVersion()` check cannot help, because a missing symbol already fails at load time.
+  - Chunked rows mode must give identical data frames to single-row mode.
 
 ### Text versus binary format
 
@@ -138,110 +203,196 @@ This design keeps text format.
   It is a possible follow-up that this design does not block: the chunk stores bytes plus a per-column format flag.
 - Consequence: the raw bytes of an unknown type are its **text output**, for example hex-encoded EWKB for PostGIS `geometry`.
 
-### Type resolution
+### Type cache and resolution
 
-The type descriptor of a column is computed once per result from its OID and `PQfmod()`, and it decides the R storage and class.
+The type descriptor of a column is computed once per result from its OID and `PQfmod()`,
+and it decides the R storage and class.
 
-- Built-in OIDs below 10000 that are hard-coded today stay hard-coded (no catalog access).
-- For any other OID, the descriptor needs `typname`, `typtype`, `typcategory`, `typelem`, and `typbasetype` from `pg_type`.
-  - The connection keeps a cache keyed by OID, seeded at `dbConnect()` as today (extended by these columns).
-  - On a cache miss, the cache is refreshed for the missing OIDs only.
-    - For prepared queries, this happens right after `PQdescribePrepared()`, while the connection is idle; this fixes #509.
-    - For `immediate = TRUE`, the OIDs are only known once results arrive and the connection is busy.
-      The column gets the descriptor "unresolved" with its OID;
-      the cache is refreshed when the result completes or is cleared, so the next query sees the new type.
-  - Domains (`typtype = 'd'`) resolve to their base type, so a domain over `int4` becomes integer.
+- The `pg_type` cache moves into the C++ `DbConnection`, as a map from OID to
+  `typname`, `typtype`, `typcategory`, `typelem`, and `typbasetype`.
+  - It is seeded in `dbConnect()` as today (with the extra columns), from C++ or by passing the query result to C++ once.
+  - `conn@typnames` stays as a read-only snapshot for compatibility; `type_lookup()` and `dbColumnInfo()` ask the C++ cache.
+- Storage is chosen from the OID alone, so that resolving a type later never changes a column's storage
+  (see open question 9):
+  - built-in OIDs (below 16384, PostgreSQL's first normal object ID) map through a static table;
+  - user-defined OIDs (16384 and above) always get the storage of their class family, resolved or not;
+  - resolution only adds the `pq_<typname>` and `pq_<kind>` classes and attributes.
+  - Domains are the exception: a domain over a built-in type resolves to the base type's storage, which needs the catalog.
+    An unresolved domain keeps the user-defined storage; see open question 9.
+- Refreshing the cache on a miss:
+  - For prepared queries, the miss is known right after `PQdescribePrepared()`, while the connection is idle.
+    The catalog query destroys the unnamed statement `""` that `PQprepare()` created and that every `bind_row()` executes
+    (a simple query or another unnamed `Parse` replaces it).
+    Therefore, after the catalog query, `PqResultImpl` prepares the user query as `""` again and checks the new description.
+    This costs two extra round trips, only on a miss (see open question 10 for alternatives).
+  - The refresh is skipped when `PQtransactionStatus()` is `PQTRANS_INERROR`, because any query would fail;
+    the columns then stay unresolved.
+  - For `immediate = TRUE`, OIDs are only known once results arrive and the connection is busy.
+    No catalog query runs during the result, and none runs at `step_done()` or at `dbClearResult()`,
+    because further statements of a multi-statement query may still be pending or the transaction may be aborted.
+    The missing OIDs are recorded, and the refresh happens at the start of the next `dbSendQuery()` on an idle connection
+    with a usable transaction state.
 - The descriptor is taken from the first `PGresult` of the actual execution, not from the prepare-time description,
-  which is what #539 asks for.
+  which is what #539 asks for; `begin()` of the sink receives it.
   The check that all executions and statements return the same names and OIDs stays.
 
-### ALTREP classes
+### ALTREP instances
 
 One ALTREP class per R storage type, registered with `[[cpp11::init]]` at load time:
+`pq_altrep_integer` (`altinteger`), `pq_altrep_real` (`altreal`), `pq_altrep_logical` (`altlogical`),
+`pq_altrep_string` (`altstring`), and `pq_altrep_list` (`altlist`, R ≥ 4.3.0 only).
 
-- `pq_altrep_integer` (`altinteger`), `pq_altrep_real` (`altreal`), `pq_altrep_logical` (`altlogical`),
-  `pq_altrep_string` (`altstring`), and `pq_altrep_list` (`altlist`, R ≥ 4.3.0 only).
-- Each instance stores the chunk pointer and the column index in `data1`, and the materialized vector in `data2`.
-- Methods, for all classes:
+- Each instance has:
+  - `data1`: an external pointer to a small per-instance **view** (column index, state flags, fill bookkeeping),
+    whose protected slot holds the chunk owner, so the chunk lives as long as any instance that uses it;
+  - `data2`: `NULL`, or the materialized vector.
+- Per-instance state, never in the shared chunk:
+  - `dirty`: set when `Dataptr(x, writeable = TRUE)` was handed out;
+    after that, `No_NA` and `Is_sorted` return "unknown", because the caller may have written through the pointer;
+  - for strings and lists, a fill bitmap and fill count for the lazily filled `data2`.
+- Materialization means: allocate `data2` as a plain vector and fill it from the chunk.
+  It happens only through `Dataptr` and `Set_elt`.
+  `Duplicate` and `Extract_subset` never materialize the source instance.
+
+Methods per class:
+
+- `pq_altrep_integer`, `pq_altrep_real`, `pq_altrep_logical`:
   - `Length`: the chunk's row count.
-  - `Elt(x, i)`: if materialized, read `data2`; otherwise parse cell `i` from the chunk buffer, without materializing.
-  - `Get_region(x, i, n, buf)`: parse cells `i` to `i + n - 1` into `buf`; this is what `sum()`, `print()`, and friends use.
-  - `Dataptr(x, writeable)`: materialize the whole column into a regular vector in `data2` and return its data pointer.
-    This is the only path to a full materialization.
+  - `Elt(x, i)`: read `data2` if materialized, otherwise parse cell `i` from the chunk; never allocates.
+  - `Get_region(x, i, n, buf)`: the same for a range, walking blocks sequentially; used by `sum()`, `print()`, and others.
+  - `Dataptr(x, writeable)`: materialize, then return the pointer; sets `dirty` if `writeable`.
   - `Dataptr_or_null(x)`: the pointer if materialized, else `NULL`, so that R prefers `Elt` and `Get_region`.
-  - `No_NA(x)`: true if the column's null bitmap is empty (known at freeze time).
-  - `Is_sorted(x)`: unknown, except for zero or one row.
-  - `Duplicate(x, deep)`: a new plain vector (materializing if needed);
-    `Duplicate` is called when R code modifies a shared column, for example `x[1] <- 0L`.
-  - `Inspect`: prints chunk address, column index, and materialization state, for debugging.
-  - `Serialized_state`: not defined (see "Serialization").
-- `pq_altrep_string` specifics:
-  - `Elt` creates the `CHARSXP` with `Rf_mkCharLenCE(..., CE_UTF8)`.
-    To avoid recreating it on every access, `data2` is allocated as a `STRSXP` on first `Elt` and filled lazily,
-    with a "filled" bitmap in the chunk.
-  - `Set_elt` materializes first.
-- `pq_altrep_list` (bytea, unknown types): on R < 4.3.0 these columns are materialized eagerly, as today.
+  - `No_NA(x)`: true if the column has no nulls and the instance is not dirty.
+  - `Is_sorted(x)`: unknown, except for zero or one row and not dirty.
+  - `Duplicate(x, deep)`: if not materialized, a new ALTREP instance with a new view on the same chunk;
+    if materialized, a plain copy of `data2`.
+    This matters because `attr<-`, `class<-`, `unclass()`, and vctrs proxies duplicate their argument.
+  - `Extract_subset(x, indx, call)`: for in-range positive integer or double indices, a plain vector of the selected elements,
+    parsed with `Elt`; `NULL` (letting R handle it) for anything else.
+    This keeps `head()` and `x[i]` from materializing the whole column.
+  - `Inspect`: chunk address, column index, materialization and dirty state.
+- `pq_altrep_string` (R's `altstring` has no `Get_region`):
+  - `Length`, `Dataptr_or_null`, `No_NA`, `Is_sorted`, `Duplicate`, `Extract_subset`, `Inspect` as above.
+  - `Elt(x, i)`: if `data2` is not yet allocated, allocate it as a `STRSXP` of the full length;
+    if element `i` is not filled, create it with `Rf_mkCharLenCE(..., CE_UTF8)`, store it, and mark it filled.
+  - `Dataptr(x, writeable)`: fill all remaining elements, then return the pointer.
+  - `Dataptr_or_null(x)`: non-`NULL` only when every element is filled, never for a partly filled `data2`.
+  - `Set_elt(x, i, v)`: fill all remaining elements first (materialization), then set the element and mark the instance dirty.
+- `pq_altrep_list` (R's `altlist` has no `Get_region`, `No_NA`, or `Is_sorted`):
+  - `Length`, `Dataptr`, `Dataptr_or_null`, `Duplicate`, `Extract_subset`, `Inspect` as for strings.
+  - `Elt(x, i)`: like strings, with a raw vector created by `PQunescapeBytea()` (`bytea`) or by copying the cell bytes (unknown types).
+  - `Set_elt(x, i, v)`: like strings.
+  - On R < 4.3.0, these columns are materialized eagerly at freeze time.
+- `Serialized_state` is not defined for any class (see "Serialization").
 
-### R storage per PostgreSQL type
+### Safety of the ALTREP methods
+
+ALTREP methods are called by R at arbitrary points, from C code that does not expect C++ exceptions.
+
+- No C++ exception escapes an ALTREP method.
+  Parsing uses non-throwing functions (`strtol()`, `strtoll()`, `strtod()`, the existing hand-written parsers),
+  not `boost::lexical_cast`; any code that can throw (allocation) is wrapped and turned into an R error after cleanup.
+- No C++ object with a non-trivial destructor is live on the stack across an R API call that can `longjmp`
+  (`Rf_allocVector()`, `Rf_mkCharLenCE()`, `Rf_error()`); where that is unavoidable, the call goes through `cpp11::unwind_protect()`.
+  The per-instance view lives on the heap and is owned by its external pointer, so a `longjmp` cannot leak it.
+- ALTREP methods emit no warnings.
+  A lazy warning would fire at an arbitrary time and turn into an error under `options(warn = 2)`.
+  Conditions that need a warning are detected at freeze time and reported by `dbFetch()`:
+  - `bigint = "integer"`: values outside the 32-bit range;
+  - `int8` as double: values outside ±2^53, which lose precision.
+  The freeze-time check only parses `int8` cells with at least 10 (integer) or 16 (double) characters, so it stays cheap.
+- Thread safety: the numeric `Elt` and `Get_region` methods only read the chunk and do not allocate.
+  The lazy string and list `Elt` methods allocate R objects and write `data2`, and they are **not thread-safe**.
+  Code that reads columns from several threads must call `DATAPTR()` (materialize) on the main thread first,
+  which R recommends for any ALTREP vector.
+- Finalizers are registered with `R_RegisterCFinalizerEx(..., onexit = TRUE)`.
+  All live views are also tracked in a global list and released in `R_unload_RPostgres()`,
+  so that no finalizer points into an unloaded DLL; columns cannot be used after the DLL is unloaded, as for any ALTREP class.
+
+### R storage per PostgreSQL type, with `type_mapping = "v2"`
 
 - `int2`, `int4` → integer.
-  `Elt` parses with `strtol()`; no overflow is possible.
 - `oid`, `xid`, `cid` (unsigned 32-bit) → double, which fixes the silent overflow of `oid` today.
-- `int8` → depends on `bigint` (see "Interaction with `bigint`"):
-  `integer64` (double storage reinterpreted as `int64_t`, class `integer64`), integer, double, or character.
+- `int8` → double by default, `integer64`, integer, or character if `bigint` was set explicitly (see "Interaction with `bigint`").
 - `float4`, `float8` → double, including `NaN`, `Infinity`, `-Infinity`.
-- `numeric` → double, as today (see open questions).
-- `money` → exciting type with class (its text depends on `lc_monetary`; parsing it as a number is wrong today).
+- `numeric` → double, as today (see open question 4).
 - `bool` → logical.
 - `char`, `name`, `text`, `bpchar`, `varchar`, `unknown` → character (plain, no class).
-- `date` → double with class `Date`; `Elt` parses the date and returns days since epoch.
-  `infinity` and `-infinity` map to `Inf` and `-Inf`.
+- `date` → double with class `Date`; `infinity` and `-infinity` map to `Inf` and `-Inf`.
 - `timestamptz` → double with class `POSIXct`, `tzone` set to `timezone_out` in C++.
 - `timestamp` → double with class `POSIXct`.
   The current R post-processing (`with_tz("UTC")` then `force_tz(timezone)`) needs the time zone database,
   so it stays in R for now and materializes these columns; moving it to C++ is a later phase.
 - `time` → double with class `hms`/`difftime`, `units = "secs"`.
-- `timetz` → exciting type (the offset is lost in `hms`).
-- `interval`, `uuid`, `json`, `jsonb`, `xml`, `inet`, `cidr`, `macaddr`, arrays, enums, ranges, composites → exciting types.
-- `bytea` → `blob::blob`, an ALTREP list whose `Elt` unescapes one cell with `PQunescapeBytea()` into a raw vector.
+- Built-in exciting types → `pq_vctr` over character (see "The S3 class for exciting types"):
+  `money`, `timetz`, `interval`, `uuid`, `json`, `jsonb`, `xml`, `inet`, `cidr`, `macaddr`, ranges, and arrays of built-in types.
+- User-defined types (enums, composites, arrays of them, extension types such as `geometry`) → `pq_vctr`;
+  the storage follows open question 9.
+- `bytea` → `blob::blob`, with lazy unescaping per element.
 - `void` → `blob::blob` of `NULL` entries, as today.
-- Unresolved or otherwise unknown types → `blob::blob` of raw vectors with the text bytes, plus the S3 class below.
+- Built-in OIDs that are in neither table (for example `tsvector`, `pg_lsn`) → unknown: `blob::blob` of the text bytes,
+  with the `pq_vctr` classes.
+
+With `type_mapping = "legacy"`, every type maps as described in "Current fetch path", including `pq_<typname>` character columns
+(with names from the refreshed cache).
+
+### Expected differences between the type mappings
+
+The new mapping changes results on purpose; tests compare against these lists.
+
+- `oid`, `xid`, `cid`: integer → double.
+- `int8`: `integer64` → double, unless `bigint` was set explicitly.
+- `money`: double (often `NA` or wrong today) → `pq_money` over character.
+- `timetz`: `hms` → `pq_timetz` over character.
+- `interval`, `uuid`: plain character → `pq_interval`, `pq_uuid` over character.
+- `json`, `jsonb`, arrays, enums, and other user-defined types:
+  `pq_<typname>` character → `pq_<typname>`, `pq_<kind>`, `pq_vctr` classes, over the storage of open question 9.
+- Built-in types not in any table: `pq_<typname>` character → blob with `pq_vctr` classes.
 
 ### Materialization and memory
 
-- A column is materialized when R asks for its data pointer:
-  most vectorized arithmetic, `.Call()` into C code, `as.vector()` in some paths, `order()`, and data.table or dplyr internals.
-  After that, `Elt` and `Get_region` read from `data2`.
-- Until a column is garbage collected, the chunk's bytes for it stay alive, even when `data2` exists.
-  This is the accepted "double memory storage":
-  the text representation in the chunk plus the R vector coexist for materialized columns.
-- Columns of one fetch share one chunk; the chunk is freed when the last of them is collected.
+- A column is materialized when R asks for its writable or full data pointer, or sets an element:
+  most vectorized arithmetic, `.Call()` into C code that uses `INTEGER()` or `REAL()`, `order()`, data.table or dplyr internals.
+  Printing, `head()`, `[[`, `sum()`, and attribute changes do not materialize.
+- Until all instances that reference a chunk are garbage collected, the whole chunk stays alive, even for materialized columns.
+  This is the accepted "double memory storage".
   A single column kept alive (for example `df$id` stored somewhere) keeps the whole chunk alive.
-- Chunk memory is allocated with `malloc()` and is invisible to R's garbage collector,
-  so R does not feel memory pressure from large chunks.
-  An internal accessor reports the chunk size for tests and benchmarks,
-  and the documentation recommends `rm()` plus `gc()` after large fetches.
-- Nothing is materialized by `dbFetch()` itself, as long as the R side does not post-process (see below).
+- Nothing is materialized by `dbFetch()` itself, except `timestamp` columns (R post-processing)
+  and list columns on R < 4.3.0.
+
+Expected sizes per cell (estimates, to be confirmed by benchmarks):
+
+- Chunk: 8 bytes of offset, the text bytes plus a NUL terminator, one bit of null flag, and up to a quarter block of slack per block.
+  - `int4`: typically 4 to 11 characters, so about 16 to 20 bytes per cell, versus 4 bytes as an R integer.
+  - `float8`: up to about 25 characters (shortest round-trip output), so about 20 to 35 bytes, versus 8 bytes.
+  - `text`: the string plus 9 bytes, versus a pointer plus a `CHARSXP` (shared for repeated values).
+- Peak memory for a column of `n` `int4` values:
+  - today, finite `n`: one R vector, 4 bytes per cell;
+  - today, `n = -1`: chained blocks plus the final copy, up to about 12 bytes per cell;
+  - ALTREP, before materialization: about 16 to 20 bytes per cell;
+  - ALTREP, after materialization: about 20 to 24 bytes per cell, until the chunk is collected.
+- So the ALTREP path uses more memory for fully used numeric columns, and less time and memory when columns are not used.
 
 ### R-side post-processing
 
 `dbFetch_PqResult()` must not touch the data of ALTREP columns.
 
-- `convert_bigint()` disappears: the C++ side creates the column in the requested `bigint` type.
-- `finalize_types()` disappears: classes are set in C++ when the column is created.
+- `convert_bigint()` is skipped in ALTREP mode: the C++ side creates the column in the right type.
+- `finalize_types()` is skipped: classes are set in C++ when the column is created.
 - `fix_timezone()` only changes the `tzone` attribute for `timestamptz`, which is set in C++.
   It remains for `timestamp` without time zone (materializing), until a later phase.
+- Even where R code still sets attributes, `Duplicate` keeps the result lazy.
 - `sqlColumnToRownames()` only acts with `row.names = TRUE` or a matching column, as today.
 
 ### The S3 class for exciting types
 
 Exciting types are those that have a meaningful R representation which RPostgres does not want to hard-code
-(see open questions for the list).
+(see open question 2 for the list).
 Their columns get the class `c("pq_<typname>", "pq_<kind>", "pq_vctr")`, where `kind` is one of
-`enum`, `array`, `range`, `composite`, `json`, `base` (derived from `typtype` and `typcategory`).
+`enum`, `array`, `range`, `composite`, `json`, `base` (derived from `typtype` and `typcategory`),
+and `pq_unresolved` takes the place of `pq_<typname>` and `pq_<kind>` while the OID is not in the cache.
 
-- Storage: an ALTREP character vector with the text representation, so that printing and `as.character()` keep working.
-  Unknown types use `blob::blob` storage instead and get the same class prefix.
+- Storage: an ALTREP vector of the text representation (character or blob, see open question 9).
 - Attributes, set when the column is created and valid without a connection:
   - `pq_oid`: the type OID (double);
   - `pq_typname`: the resolved type name, or `NA` when unresolved;
@@ -249,36 +400,43 @@ Their columns get the class `c("pq_<typname>", "pq_<kind>", "pq_vctr")`, where `
   - `pq_elem`: for arrays, the OID and name of the element type.
 - Generics exported by RPostgres:
   - `pq_text(x)`: the underlying text as a plain character vector, `NA` for SQL `NULL`.
-  - `pq_raw(x)`: the underlying bytes as a `blob::blob`, `NULL` entries for SQL `NULL`.
+    It also works on any column that is still an RPostgres ALTREP vector, for example an `int8` column fetched as double,
+    and returns the exact text from the chunk; it fails with a clear message on a plain vector.
+  - `pq_raw(x)`: the underlying bytes as a `blob::blob`, `NULL` entries for SQL `NULL`; same scope as `pq_text()`.
   - `pq_type(x)`: a one-row data frame with `oid`, `typname`, `typtype`, `typcategory`, `elem`.
-  - `pq_convert(x, ...)`: S3 generic that dispatches on the class vector;
-    the default returns `x` unchanged.
+  - `pq_convert(x, ...)`: S3 generic that dispatches on the class vector; the default returns `x` unchanged.
     Methods provided by RPostgres:
-    - `pq_convert.pq_enum()`: plain character (or factor with `levels = "db"`, which queries `pg_enum` and needs a connection);
+    - `pq_convert.pq_enum()`: plain character, or factor with levels from `pg_enum` given a `conn` argument;
     - `pq_convert.pq_array()`: a list of vectors, parsing one-dimensional array literals and converting the elements
       with the element type's mapping; multi-dimensional arrays become lists of arrays;
     - `pq_convert.pq_json()`: plain character with class `json` if jsonlite is installed, else plain character.
+  - Helpers for conversion after fetching, built on `pq_text()`: `pq_as_integer64(x)` for exact `int8` values.
   - Other packages add methods for their types, for example `pq_convert.pq_geometry()` in sf,
-    which reads `pq_text()` as hex EWKB; this answers #132.
+    which reads `pq_text()` as hex EWKB; this provides the hook #132 asked for.
 - vctrs integration, registered conditionally when vctrs is loaded (vctrs stays in Suggests):
-  `vec_ptype2()` and `vec_cast()` between `pq_vctr` and character, so that `vec_c()` and `bind_rows()` work (#455).
+  `vec_ptype2()` and `vec_cast()` between `pq_vctr` over character and character, so that `vec_c()` and `bind_rows()` work (#455).
 - `[`, `format()`, `print()`, and `as.character()` methods keep the class and attributes or return text as appropriate.
 
 ### Interaction with `bigint`
 
-- `dbConnect(bigint = )` stays, with the same four values and the same default `"integer64"`.
-- The value is passed to C++ at `result_create()`, and `int8` columns are created in that type directly:
-  - `"integer64"`: double storage holding `int64_t` bits, class `integer64`; `Elt` parses with `strtoll()`.
-  - `"integer"`: integer, `NA` for values outside the 32-bit range (with one warning per column at materialization).
-  - `"numeric"`: double, exact up to 2^53.
-  - `"character"`: character, the text as delivered, without a round trip through `integer64`.
-- `dbSendQuery()`, `dbGetQuery()`, and `dbFetch()` gain a `bigint` argument that defaults to the connection's value (#182).
-- `"numeric"` is what the request describes as "doubles for larger"; whether it becomes the default is an open question.
+See open question 1 for the alternatives.
+
+- Legacy mode (`altrep = FALSE`, or `type_mapping = "legacy"`): unchanged, `bigint` defaults to `"integer64"`.
+- New mapping: `int8` becomes double unless `bigint` was passed explicitly to `dbConnect()`.
+  - Exact values remain available from the chunk with `pq_text()` or `pq_as_integer64()`, as long as the column is not copied.
+  - `dbFetch()` warns once per column when values outside ±2^53 lost precision (freeze-time check).
+- An explicit `bigint` is honored, and the column is created in that type directly:
+  - `"integer64"`: double storage holding `int64_t` bits, class `integer64`;
+  - `"integer"`: integer, `NA` for values outside the 32-bit range, with one warning per column from `dbFetch()`;
+  - `"numeric"`: double, like the default;
+  - `"character"`: character, the text as delivered.
+- The `bigint` value is fixed per connection, so a column's type never changes between `dbFetch()` calls of one result.
+  There is no per-query or per-fetch `bigint` argument.
 
 ### `dbColumnInfo()`
 
-- Reports the same names and OIDs as today, plus `.typname` from the refreshed cache (no more `NA` for new types).
-- `type` reports the R storage type that `dbFetch()` will produce, honoring `bigint`.
+- Reports the same names and OIDs as today, plus `.typname` from the C++ cache (no more `NA` for types resolved by a refresh).
+- `type` reports the R storage type that `dbFetch()` will produce, honoring `bigint` and `type_mapping`.
 - A new `.class` column reports the first element of the class vector (`integer64`, `Date`, `pq_mood`, ...).
 
 ### `dbBind()` and prepared statements
@@ -286,15 +444,18 @@ Their columns get the class `c("pq_<typname>", "pq_<kind>", "pq_vctr")`, where `
 - Parameters only affect execution; result handling is the same.
 - With several parameter groups, rows from consecutive executions go into the same chunk,
   exactly like they go into the same data frame today.
-- Type information comes from the first result of the execution (see "Type resolution"), so #539 is subsumed.
+- The catalog lookup on a miss re-prepares the unnamed statement before the first execution (see "Type cache and resolution"),
+  so all groups execute the user's statement.
+- Type information comes from the first result of the execution, so #539 is subsumed.
   If #539 lands first, this design builds on it.
 
 ### `immediate = TRUE`
 
 - Uses `PQsendQuery()`, so there is no prepare-time description; types come from the first result.
 - Multiple statements still require identical column names and OIDs across queries.
-- New user-defined types are unresolved for the first query that sees them (see "Type resolution"),
-  which still gives a working column with `pq_oid` set, but without the `pq_<typname>` class.
+- A user-defined type that is not in the cache is unresolved for the query that first sees it:
+  the column has the user-defined storage and the classes `pq_unresolved` and `pq_vctr`, with `pq_oid` set.
+  The next query after the refresh gets `pq_<typname>` and `pq_<kind>` with the same storage.
 
 ### `dbClearResult()`, `dbDisconnect()`, and lifetime
 
@@ -302,52 +463,59 @@ Their columns get the class `c("pq_<typname>", "pq_<kind>", "pq_vctr")`, where `
   - The chunk holds no reference to `PqResultImpl`, `DbConnection`, or `PGconn`.
   - Type descriptors are copied into the chunk at freeze time.
   - `pq_convert()` methods that need the database (enum levels) take an explicit `conn` argument and fail clearly without it.
-- `dbClearResult()` releases the `PqResultImpl` and any carry-over buffer, but not chunks returned by earlier fetches.
-- As for any ALTREP class, columns cannot be used after the RPostgres DLL is unloaded;
-  `.onUnload()` does not unregister the classes.
+- `dbClearResult()` releases the `PqResultImpl` and any carry-over rows, but not chunks returned by earlier fetches.
 
 ### Serialization
 
-- `Serialized_state` is not defined (returns `NULL`), so `saveRDS()` and `serialize()` write the column as an ordinary vector.
-  - The file can be read without RPostgres being installed, as today.
-  - Serialization reads the column through `Elt`, `Get_region`, or the data pointer, so it may materialize the column.
+- `Serialized_state` is not defined, so `saveRDS()` and `serialize()` should write the column as an ordinary vector,
+  readable without RPostgres being installed, as today.
+  We expect R to read the column through `Elt`, `Get_region`, or the data pointer while writing, possibly materializing it;
+  the tests check the round trip and the materialization state.
 - The S3 class and attributes of exciting types are serialized as usual and need RPostgres only for methods.
 
 ## R version requirement
 
 - ALTREP exists since R 3.5.0, with integer, real, and string classes.
-- The logical and raw classes appear later (R 3.6.0, to be confirmed against `R_ext/Altrep.h` in phase 1).
-- ALTREP list (`VECSXP`) classes need R 4.3.0 (see R's NEWS: "ALTREP now supports VECSXP vectors").
+- The logical and raw classes appear later (R 3.6.0 according to our reading, to be confirmed against `R_ext/Altrep.h` in phase 2).
+- ALTREP list (`VECSXP`) classes need R 4.3.0 (R's NEWS: "ALTREP now supports VECSXP vectors").
 - `DESCRIPTION` says `R (>= 3.1.0)`, which no longer reflects what is tested.
 - Proposed: require R ≥ 3.6.0, and use `#if R_VERSION >= R_Version(4, 3, 0)` for lazy list columns,
-  falling back to eager materialization of `bytea` and unknown columns on older R (see open questions).
+  falling back to eager materialization of list columns on older R (see open question 3).
 
-## Performance and memory expectations
+## Performance expectations
 
-- `dbFetch()` time drops to network transfer plus a `memcpy()` per cell, with parsing deferred.
-  - Largest gain: wide results where only a few columns are used, and `n = Inf` fetches that are immediately filtered or summarized
-    by code that uses `Elt` or `Get_region`.
+All of these are expectations to be checked by the benchmarks.
+
+- `dbFetch()` time drops to network transfer, the per-row `PQgetResult()`, and a copy per cell, with parsing deferred.
+  - Largest gain: wide results where only a few columns are used, and `n = Inf` fetches
+    that are immediately filtered or summarized by code that uses `Elt` or `Get_region`.
   - Single-row mode stays the bottleneck on libpq < 17; chunked rows mode should give a measurable speedup on top.
 - Full materialization costs the same parsing as today, plus the copy.
-- Memory: the chunk stores text plus 4 to 8 bytes of offset and one bit of null flag per cell.
-  - An `int4` column takes about 4 to 15 bytes per value in the chunk, versus 4 bytes as an R integer.
-  - Peak memory of a fully materialized fetch is roughly the size of the result in text plus the R data frame,
-    compared to the R data frame plus one row today.
 - No change for `dbExecute()` and statements without a result.
 
 ### Tests
 
-- The existing test suite and DBItest specs pass unchanged, in both the legacy and the ALTREP mode, in CI.
+- With `altrep = TRUE, type_mapping = "legacy"`, the existing test suite and the DBItest specs pass unchanged,
+  and every built-in type gives values and classes identical to `altrep = FALSE` (`expect_identical()`).
+  This is the claim of identity; it does not extend to the new type mapping.
+- With `type_mapping = "v2"`, the DBItest specs pass, and the type tests check exactly the differences listed in
+  "Expected differences between the type mappings".
 - New tests in `tests/testthat/test-altrep.R`:
-  - every built-in type round-trips with identical values and classes in both modes (`expect_identical()`);
-  - columns are ALTREP after `dbFetch()` (via `.Internal(inspect())` or a test-only C++ helper) and not materialized;
-  - `x[[i]]`, `sum()`, `print()`, `head()` do not materialize; `x[] <- ` and `.Call()` users do;
+  - columns are ALTREP after `dbFetch()` (via a test-only C++ helper) and not materialized;
+  - `x[[i]]`, `head()`, `x[1:3]`, `sum()`, `print()`, `class<-`, and `unclass()` do not materialize; `x[1] <- `, `.Call()` users do;
+  - `No_NA` and sortedness are not trusted after writing through a writable pointer;
+  - string columns partly filled by `Elt` and then materialized hold all values;
   - columns stay valid after `dbClearResult()`, `dbDisconnect()`, and `gc()`, including under `gctorture()` for a small result;
-  - `saveRDS()` in one process and `readRDS()` in a fresh `callr` process without RPostgres attached;
+  - `saveRDS()` in one process and `readRDS()` in a fresh `callr` process without RPostgres loaded;
   - `n = 0`, `n = 1`, `n = 5` repeated, `n = Inf`, all-`NULL` columns, zero-column statements;
+  - warnings for `int8` precision loss and `bigint = "integer"` overflow come from `dbFetch()`, also under `options(warn = 2)`;
   - parameter groups with `dbBind()`, multi-statement `immediate = TRUE`;
-  - interrupts during the drain leave no chunk behind (existing `test-checkInterrupts.R` extended);
-  - the regressions from #509, #455, #444, and #526 (with a type created after `dbConnect()`).
+  - `dbBind()` with several groups on a query whose result uses a type created after `dbConnect()`,
+    which exercises the catalog lookup and the re-prepared unnamed statement;
+  - the same type with `immediate = TRUE`: unresolved first, resolved on the next query, same storage both times;
+  - a type miss inside an aborted transaction leaves the column unresolved and does not fail;
+  - interrupts during the drain (`test-checkInterrupts.R` extended) leave no live chunk after `gc()`;
+  - the regressions from #509, #455, #444, and #526.
 - Chunked rows mode and single-row mode produce identical results, tested where libpq ≥ 17 is available in CI.
 
 ### Benchmarks
@@ -355,63 +523,67 @@ Their columns get the class `c("pq_<typname>", "pq_<kind>", "pq_vctr")`, where `
 A script under `design/bench/` (not built into the package) with `bench::mark()` against a local server:
 
 - `generate_series()` tables of 10^4, 10^6, and 10^7 rows with integer, bigint, double, text, timestamp, and bytea columns;
-- measured: `dbFetch()` time, time to first full materialization, `bench::mark()` allocations,
-  and peak process RSS (chunk memory is outside R's heap);
+- measured: `dbFetch()` time, time to first full materialization, R allocations, `gc()` memory, and peak process RSS;
+- a loop of large fetches whose results are dropped, to check that memory stays bounded;
 - compared: `main`, the ALTREP mode with single-row mode, and the ALTREP mode with chunked rows mode.
 
 ## Implementation plan
 
-Each phase is one pull request, behind an opt-in switch until the last phase.
-The parallel native Arrow effort (modeled on RSQLite) is expected to touch the same fetch path:
+Each phase is one pull request, behind the opt-in switches until the last phase.
+The parallel native Arrow effort is expected to touch the same fetch path:
 `PqResultImpl.cpp/.h`, `PqDataFrame.cpp/.h`, `PqColumnDataSource.cpp/.h`, `result.cpp`, and `R/dbFetch_PqResult.R`.
-Phase 0 is designed to be shared with it, and later phases add new files instead of editing these.
+Later phases add new files instead of editing these where possible.
 
-- Phase 0: drain refactoring, no behavior change.
-  - Extract the loop in `PqResultImpl::fetch_rows()` into a "row sink" interface that receives each `PGresult`;
-    the existing `PqDataFrame` becomes one sink, an Arrow builder can be another.
-  - Touches `src/PqResultImpl.cpp`, `src/PqResultImpl.h`, `src/PqDataFrame.cpp`, `src/PqDataFrame.h`; adds `src/PqRowSink.h`.
-  - Coordinate with the Arrow effort before starting; whichever lands first defines the interface.
-- Phase 1: chunk owner object and numeric ALTREP columns.
-  - `PqChunk` with columnar buffers, offsets, null bitmaps, and type descriptors; a sink that fills it.
-  - ALTREP integer, real, and logical classes for `int2`, `int4`, `oid`, `int8` (the three non-character `bigint` values),
-    `float4`, `float8`, `numeric`, `bool`; other types are materialized eagerly from the chunk.
-  - Opt-in switch, `bigint` handled in C++, `convert_bigint()` skipped in ALTREP mode.
-  - Adds `src/PqChunk.cpp/.h`, `src/PqAltrep.cpp/.h`; touches `src/result.cpp`, `src/PqResultImpl.cpp` (sink selection only),
-    `src/cpp11.cpp` and `R/cpp11.R` (generated), `R/dbConnect_PqDriver.R`, `R/PqConnection.R`, `R/dbFetch_PqResult.R`,
-    `R/dbSendQuery_PqConnection.R`, `DESCRIPTION`.
-- Phase 2: strings.
-  - ALTREP string class with lazy `CHARSXP` cache; text-like types and `bigint = "character"`.
-  - Touches `src/PqAltrep.cpp/.h` and `src/PqChunk.cpp`.
-- Phase 3: dates and times.
+- Phase 0: row sink, **done by the Arrow effort**.
+  - `src/PqRowSink.h` and `PqResultImpl::fetch_into()`, behavior-neutral, on branch `claude/fetch-row-sink` off `main`.
+  - Touches `src/PqResultImpl.cpp/.h`, `src/PqDataFrame.cpp/.h`; adds `src/PqRowSink.h`.
+- Phase 1: shared parsers, behavior-neutral.
+  - Move the value parsers (integer, `int8`, double, bool, date, time, timestamp, bytea) out of `PqColumnDataSource`
+    into free, non-throwing functions on `const char*`, and make `PqColumnDataSource` call them.
+  - Touches `src/PqColumnDataSource.cpp/.h`; adds `src/PqParse.cpp/.h`.
+    Coordinate with the Arrow effort, which may want the same parsers.
+- Phase 2: chunk and numeric ALTREP columns.
+  - The chunk owner with R-owned blocks, the ALTREP sink, the view, and the integer, real, and logical classes
+    for `int2`, `int4`, `oid`, `int8`, `float4`, `float8`, `numeric`, `bool`;
+    all other columns are materialized eagerly from the chunk at freeze time with the phase 1 parsers.
+  - The `altrep` switch (with `type_mapping = "legacy"` only), `bigint` handled in C++, freeze-time `int8` checks.
+  - Adds `src/PqChunk.cpp/.h`, `src/PqAltrep.cpp/.h`, `src/PqAltrepSink.cpp/.h`;
+    touches `src/result.cpp`, `src/cpp11.cpp` and `R/cpp11.R` (generated), `R/dbConnect_PqDriver.R`, `R/PqConnection.R`,
+    `R/dbFetch_PqResult.R`, `R/dbSendQuery_PqConnection.R`, `DESCRIPTION`.
+- Phase 3: strings.
+  - The string class with lazy, per-instance fill; text-like types and `bigint = "character"`.
+  - Touches `src/PqAltrep.cpp/.h`, `src/PqAltrepSink.cpp`.
+- Phase 4: dates and times.
   - `date`, `time`, `timestamptz` lazy with classes and `tzone` set in C++; `timestamp` lazy, with R post-processing kept.
-  - Touches `src/PqAltrep.cpp`, `src/PqChunk.cpp`, `src/PqUtils.cpp/.h` (parsers moved from `PqColumnDataSource.cpp`
-    into shared functions, leaving `PqColumnDataSource` calling them), `R/PqResult.R`.
-- Phase 4: type resolution and unknown types.
-  - Extended `pg_type` cache with refresh on miss (#509), domains resolved to base types,
-    types taken from the execution result (#539, #526).
-  - `bytea` and unknown types as `blob::blob`, ALTREP list on R ≥ 4.3.0, eager otherwise.
-  - Touches `src/PqResultImpl.cpp/.h` (cache only), `src/PqChunk.cpp`, `src/PqAltrep.cpp`,
+  - Touches `src/PqAltrep.cpp`, `src/PqAltrepSink.cpp`, `R/PqResult.R`.
+- Phase 5: type cache and resolution.
+  - The C++ type cache, refresh on miss with re-preparing the unnamed statement (#509), deferred refresh for `immediate = TRUE`,
+    domains, types from the execution result (#539, #526).
+  - Touches `src/DbConnection.cpp/.h`, `src/connection.cpp`, `src/PqResultImpl.cpp/.h` (cache and prepare only),
     `R/dbConnect_PqDriver.R`, `R/PqResult.R`, `R/dbColumnInfo_PqResult.R`.
-- Phase 5: exciting types.
-  - The `pq_vctr` class family, attributes, `pq_text()`, `pq_raw()`, `pq_type()`, `pq_convert()` and its methods
-    for enums, arrays, and JSON; conditional vctrs methods; documentation and a vignette section.
-  - Mostly R: adds `R/pq_vctr.R`, `R/pq_convert.R`; touches `src/PqChunk.cpp` (class and attributes), `NAMESPACE`, `DESCRIPTION`.
-- Phase 6: chunked rows mode.
-  - `configure` and `configure.win` detection, the carry-over buffer, the benchmark script, and the CI job with libpq ≥ 17.
-  - Touches `configure`, `configure.win`, `src/Makevars.in`, `src/Makevars.win`, `src/PqResultImpl.cpp/.h`.
-- Phase 7: default switch.
-  - Flip the default after a reverse dependency check, deprecate the legacy mode, and update `NEWS.md`.
+- Phase 6: the new type mapping and exciting types.
+  - `type_mapping = "v2"`; `bytea` and unknown types as lazy lists on R ≥ 4.3.0;
+    the `pq_vctr` class family, `pq_text()`, `pq_raw()`, `pq_type()`, `pq_convert()` and its methods,
+    `pq_as_integer64()`; conditional vctrs methods; documentation.
+  - Adds `R/pq_vctr.R`, `R/pq_convert.R`; touches `src/PqAltrep.cpp`, `src/PqAltrepSink.cpp`, `NAMESPACE`, `DESCRIPTION`.
+- Phase 7: chunked rows mode.
+  - Build-time detection, the fixed chunk size, the carry-over, the `append()` extension agreed with the Arrow effort,
+    the benchmark script, and a CI job with libpq ≥ 17; `configure` requires libpq 9.2.
+  - Touches `configure`, `configure.win`, `src/Makevars.in`, `src/Makevars.win`, `src/PqRowSink.h`, `src/PqResultImpl.cpp/.h`.
+- Phase 8: default switch.
+  - Flip the defaults after a reverse dependency check, deprecate the legacy mode, and update `NEWS.md`.
   - Removing `DbDataFrame`, `DbColumn*`, and `PqColumnDataSource*` is a separate decision after a release cycle.
 
 ## What this design fixes and what it does not
 
 - Fixes:
-  - #509: types created after `dbConnect()` are resolved on a cache miss (prepared queries), or after the result (`immediate = TRUE`).
+  - #509: types created after `dbConnect()` are resolved on a cache miss (prepared queries),
+    or from the next query on (`immediate = TRUE`).
   - #455, in part: enums get a common superclass, vctrs methods, and `pq_convert()` to character or factor.
-    They are not plain character by default (see open questions).
+    They are not plain character by default (see open question 2).
   - #444: arrays get `pq_convert()` to a list of typed vectors.
-  - #132: extension packages get a stable hook (`pq_convert()` methods plus `pq_text()` and `pq_raw()`) and the OID.
-  - #182: `bigint` per query, implemented without a post-processing copy.
+  - The hook asked for in #132: `pq_convert()` methods plus `pq_text()` and `pq_raw()` and the OID.
+  - The need behind #182, in the way its closing comment suggests: conversion after fetching, from the stored text.
   - #539 and #526: result types are taken from the execution, not from the prepare-time description.
   - Silent overflow of `oid` values and the broken parsing of `money`.
 - Does not fix:
@@ -419,58 +591,105 @@ Phase 0 is designed to be shared with it, and later phases add new files instead
   - Composite (`record`) types into nested data frames; they get the class and text access only.
   - The time zone handling of `timestamp` without time zone, which still materializes in R.
   - Multi-statement `immediate = TRUE` queries with different column types.
-  - Memory accounting of chunks in R's garbage collector.
   - Writing: `dbWriteTable()`, `dbAppendTable()`, and `dbBind()` encoding are unchanged.
 
 ## Open questions
 
-Each question lists the alternatives, the recommended one first.
+Each question lists the alternatives, the recommended one first, and says where an option departs from the request.
 
-1. How does `int8` relate to the existing `bigint` argument?
-   - (recommended) Keep `bigint` with its current values and default `"integer64"`, implement it in C++ at column creation,
-     and add a per-query `bigint` argument to `dbSendQuery()`, `dbGetQuery()`, and `dbFetch()`.
-   - Change the default to `"numeric"`, matching "doubles for larger", with a deprecation period for code that expects `integer64`.
+1. How is `int8` represented, given the existing `bigint` argument?
+   - (recommended) In the new mapping, `int8` becomes double by default;
+     exact values stay available from the stored text with `pq_text()` or `pq_as_integer64()` (conversion after fetching),
+     and `dbFetch()` warns when values beyond ±2^53 lost precision.
+     A `bigint` passed explicitly to `dbConnect()` is still honored; the legacy path is unchanged.
+     This matches the request ("doubles for larger") and the closing comment of #182.
+     It departs from today's default for users who switch to the new mapping without setting `bigint`.
+   - Keep `integer64` as the default, as today, implemented in C++ at column creation.
+     This departs from the request, which asks for doubles for types wider than 32 bits.
    - Choose the type per chunk from the values ("whatever fits"): integer if all fit, else double, else `integer64`.
-     Rejected because the type of a column would change between `dbFetch()` calls of the same result.
-2. Which types count as "exciting" and get the `pq_vctr` class over character storage?
-   - (recommended) Every type with a resolved `pg_type` entry that has no native mapping:
-     enums, arrays, ranges, multiranges, composites, JSON, `uuid`, `interval`, `money`, `timetz`, network types, `xml`,
-     and extension base types; only unresolved OIDs and pseudo-types are "unknown" and become blobs.
-   - A curated list (enums, arrays, JSON, `uuid`, `interval`); everything else, including extension types, becomes a blob with the class.
+     This reads the request literally per value, but a column's type would change between `dbFetch()` calls of one result,
+     so it is not recommended.
+2. Which types count as "exciting" and get the `pq_vctr` class?
+   - (recommended) A static list of built-in types (`money`, `timetz`, `interval`, `uuid`, `json`, `jsonb`, `xml`, network types,
+     ranges, arrays of built-in types) plus every user-defined type (enums, composites, their arrays, extension types);
+     built-in OIDs in neither table are "unknown" and become blobs.
+     This follows the request; enums stay classed rather than plain character (#455 asks for plain character).
+   - Exciting types are only enums, arrays, JSON, `uuid`, `interval`;
+     everything else, including extension types, becomes a blob with the class.
    - Only enums and arrays; everything else keeps today's `pq_<typname>` character columns.
-3. When are columns materialized, and how long does the captured data live?
-   - (recommended) Materialize a column on its first `Dataptr` call;
-     keep the chunk until all columns of the fetch are garbage collected, accepting double memory for materialized columns.
-   - Additionally free a column's buffer in the chunk as soon as it is materialized, which removes the double storage
-     at the cost of per-column bookkeeping; a follow-up if benchmarks show the need.
-   - Materialize all columns when the result is cleared, so that chunks never outlive the result.
-     Rejected because it gives up laziness for the common `dbGetQuery()` case.
-4. Which R version is required?
+     This departs from the request for unknown types.
+   - Enums as plain character, with the type available through `dbColumnInfo()` only.
+     This departs from the request, which gives exciting types an S3 class, but it is what #455 asks for.
+3. Which R version is required?
    - (recommended) R ≥ 3.6.0 for the package, lazy list columns on R ≥ 4.3.0 only, eager list columns before.
+     This departs from the request only in that list columns are not lazy on old R.
    - R ≥ 4.3.0, which makes every column type lazy and removes the fallback code.
    - Keep R ≥ 3.1.0 and compile the ALTREP code only on R ≥ 3.5.0, keeping the legacy path for older R.
-5. Is ALTREP opt-in first or the default right away?
-   - (recommended) Opt-in through a connection argument (for example `dbConnect(altrep = TRUE)`,
-     also settable with an option) for phases 1 to 6, then the default in phase 7, after a reverse dependency check.
-   - Default from phase 1, with the legacy path as opt-out.
-   - Opt-in per fetch only (`dbFetch(altrep = TRUE)`), never per connection.
-6. How is `numeric` (decimal) represented?
-   - (recommended) Double, as today, with the text available through a `numeric = "character"` connection argument
-     for users who need exact values.
+4. How is `numeric` (decimal) represented?
+   - (recommended) Double, as today; exact values are available with `pq_text()` while the column is an RPostgres ALTREP vector.
+     This follows "whatever type is necessary to fit" only approximately, because doubles do not fit every decimal exactly.
    - Use `PQfmod()`: integer for `numeric(p, 0)` with `p <= 9`, double otherwise; this changes the type of existing columns.
-   - An exciting type with class `pq_numeric` over double storage, keeping `pq_text()` for exact values;
-     risky because arithmetic keeps the class.
+   - An exciting type with class `pq_numeric` over double storage; risky because arithmetic keeps the class.
    - Character, always exact, but breaks most existing code.
-7. Do unknown types become `blob::blob` or a plain list of raw vectors?
-   - (recommended) `blob::blob` with the `pq_<typname>` and `pq_vctr` classes in front, since blob is already imported,
-     prints well, and works with vctrs.
-   - A plain list of raw vectors with only the `pq_` classes, which avoids depending on blob's internals for ALTREP lists.
-   - Keep character storage of the text output for unknown types, as today.
+5. Is ALTREP opt-in first or the default right away?
+   - (recommended) Opt-in through a connection argument `dbConnect(altrep = TRUE)`, also settable with an option,
+     for phases 2 to 7, then the default in phase 8, after a reverse dependency check.
+     This departs from the request, which describes ALTREP as the behavior, only in timing.
+   - Default from phase 2, with the legacy path as opt-out.
+   - Opt-in per fetch only (`dbFetch(altrep = TRUE)`), never per connection.
+6. Do the type mapping changes get their own switch, separate from laziness?
+   - (recommended) Yes: `type_mapping = c("legacy", "v2")` on `dbConnect()`, defaulting to `"v2"` when `altrep = TRUE`
+     and to `"legacy"` otherwise.
+     Laziness can then be tested for identity against today's results, and users can adopt laziness without type changes.
+     The default combination matches the request.
+   - One switch: `altrep = TRUE` always implies the new mapping.
+     Simpler for users, but identity tests are impossible and every ALTREP bug looks like a type change.
+   - New mapping independent of ALTREP and on by default immediately; this is a breaking change outside the scope of the request.
+7. How does R's garbage collector see chunk memory?
+   - (recommended) All bulk chunk memory (blocks and indices) lives in `RAWSXP` vectors owned by one R list,
+     held in the protected slot of every view's external pointer.
+     R counts it toward its heap, so a loop of large queries triggers collections and memory stays bounded;
+     an interrupted fetch leaves only collectable R objects.
+   - `malloc()`-ed buffers behind an external pointer, which are invisible to the collector;
+     a loop of large queries can grow memory until an unrelated collection happens.
+     A heuristic `R_gc()` call after large fetches would mitigate it at a cost in time.
+   - Keep the `PGresult`s themselves (only viable in chunked rows mode), with the same visibility problem as `malloc()`.
 8. Does the chunk copy cell bytes or keep `PGresult`s?
-   - (recommended) Copy into columnar buffers and clear each `PGresult`; required for single-row mode,
-     and simple to reason about.
-   - Keep `PGresult`s when chunked rows mode is available and copy only in single-row mode, avoiding one copy on libpq ≥ 17.
-9. Should enums be plain character by default (#455)?
-   - (recommended) No: they get the exciting-type class with vctrs methods and `pq_convert()`, as the request asks.
-   - Yes: plain character, with the type available through `dbColumnInfo()` only.
-   - Factor with levels from `pg_enum`, which needs a catalog query per enum type at fetch time.
+   - (recommended) Copy into R-owned blocks and clear each `PGresult` right after `append()`; required for single-row mode,
+     consistent with the sink contract (the sink never owns the `PGresult`), and visible to the garbage collector.
+     It departs from the wording "holds whatever libpq returns" only in that the bytes are held in a copy.
+   - Keep `PGresult`s when chunked rows mode is available and copy only in single-row mode, avoiding one copy on libpq ≥ 17;
+     this needs a change of the sink contract.
+9. Which storage do user-defined types get, so that it does not change once an `immediate = TRUE` type is resolved?
+   - (recommended) Storage depends on the OID only: every user-defined OID gets character storage with the `pq_vctr` classes,
+     resolved or not; resolution only adds `pq_<typname>` and `pq_<kind>`.
+     A domain over a built-in type gets the base type's storage only when resolved,
+     so an unresolved domain is character the first time.
+     This departs from the request in that unknown user-defined types are character, not blobs;
+     blobs remain for `bytea` and for built-in types without a mapping.
+   - Same rule, with blob storage for every user-defined OID.
+     This matches the request literally, but enums and arrays print as blobs until `pq_convert()` is called (#455 gets worse).
+   - Storage follows resolution: blob while unresolved, the mapped storage once resolved.
+     The first `immediate = TRUE` query after creating a type returns a different type than the next one.
+   - For single-statement `immediate = TRUE` queries with an unknown OID, describe the statement first to resolve types.
+     This adds round trips and defeats the purpose of `immediate = TRUE` with poolers.
+10. How does the catalog lookup on a miss avoid destroying the prepared statement?
+    - (recommended) Run the lookup, then prepare the user query as the unnamed statement `""` again and compare the description;
+      two extra round trips, only on a miss, and no named statements that could clash with connection poolers.
+    - Prepare the lookup as a named statement (for example `rpostgres_typlookup`) and execute it with `PQexecPrepared()`.
+      This keeps `""` intact, but the named statement must be created once per connection,
+      and named statements do not survive transaction-mode poolers.
+    - Prepare every user query under a name instead of `""`, and deallocate it in `dbClearResult()`.
+      This changes the behavior for all queries and interacts with poolers.
+11. When are columns materialized, and how long does the captured data live?
+    - (recommended) Materialize a column on `Dataptr` or `Set_elt` only;
+      keep the chunk until all instances that reference it are garbage collected, accepting double memory as the request does.
+    - Additionally free a column's blocks as soon as every instance of it is materialized, which removes the double storage
+      at the cost of per-column bookkeeping; a follow-up if benchmarks show the need.
+    - Materialize all columns when the result is cleared, so that chunks never outlive the result.
+      This gives up laziness for the common `dbGetQuery()` case and departs from the request.
+12. Do unknown types become `blob::blob` or a plain list of raw vectors?
+    - (recommended) `blob::blob` with the `pq_vctr` classes in front, since blob is already imported,
+      prints well, and works with vctrs.
+    - A plain list of raw vectors with only the `pq_vctr` classes, which avoids depending on blob's internals for ALTREP lists.
+    - Character storage of the text output for unknown types, as today; this departs from the request.
