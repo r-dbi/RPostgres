@@ -1,0 +1,164 @@
+# Binary result transport
+
+Status: design, not implemented.
+Scope: the format in which libpq delivers query results to RPostgres, from `dbSendQuery()` to the values the column sources decode.
+Parameters, `COPY`, and the R-side type mapping are out of scope except where noted.
+
+## Goal
+
+Request query results from the server in PostgreSQL's binary format instead of text,
+following the discussion of `money` in #659.
+Binary values have a fixed, locale-independent layout, defined by each type's `*_send()` function in the server.
+They avoid formatting on the server and parsing on the client, and they are immune to `DateStyle`, `lc_monetary`, and `extra_float_digits`.
+
+## What libpq allows
+
+- The format is chosen per execution, not per column:
+  `PQsendQueryParams()` and `PQsendQueryPrepared()` take one `resultFormat` flag (0 text, 1 binary) for all columns.
+  The wire protocol's `Bind` message can carry a format per column, but libpq does not expose that.
+- `PQsendQuery()`, the simple query protocol that `immediate = TRUE` uses, always returns text.
+- `PQfformat(res, j)` reports the format of each column of a result, so a decoder never has to guess.
+- Single-row mode (`PQsetSingleRowMode()`) and libpq 17's chunked rows mode work with both formats.
+
+## Current state
+
+- `PqResultImpl::bind_row()` sends with `PQsendQueryPrepared(..., resultFormat = 0)`, or with `PQsendQuery()` for `immediate = TRUE`.
+- Parameters are sent as text, except `blob` parameters, which are already sent in binary format.
+- `PqResultImpl::_cache::get_column_type_from_oid()` maps OIDs to a `DATA_TYPE`;
+  `PqColumnDataSource` parses each cell's text with `atoi()`, `atof()`, `boost::lexical_cast<int64_t>()`,
+  hand-written date and time parsers, and `PQunescapeBytea()`.
+- Known problems of the text parsers, each with an open fix:
+  - `money` text follows `lc_monetary`, so `atof()` returns 0 for `$1,234.56` (#654, fixed in #659 with a locale-aware parser).
+  - `date` and `timestamp` parsers read fixed positions, so `infinity`, BC dates, and years beyond 9999 come back as garbage (#655, fixed in #660).
+  - `oid` is parsed with `atoi()` and wraps above 2^31 - 1 (reported in #632).
+- `dbConnect()` sets `datestyle` to `iso, mdy` because the timestamp parser depends on it (#287).
+
+## Design
+
+### When results are binary
+
+Binary is decided per execution, before it is sent, from the column description:
+
+- Prepared queries (the default) are described with `PQdescribePrepared()` before the first execution,
+  so the result OIDs are known when `bind_row()` sends the execution.
+- If every result column has a binary decoder ("binary-eligible", see below), the execution requests binary results.
+  Otherwise the whole result is requested in text format, exactly as today.
+- A statement without result columns requests text; it makes no difference.
+- `immediate = TRUE` stays text (see open question 2).
+- The decision is stored in the column cache, so every parameter group of `dbBind()` uses the same format.
+
+The fallback keeps every type without a binary decoder on its existing text path,
+so a type is moved to binary only once its binary decoder reproduces today's R value.
+Unknown and user-defined types (enums, composites, arrays, extension types such as PostGIS `geometry`) stay text
+and keep their `pq_<typname>` character columns.
+With the new type mapping of #632, binary representations of such types could later be exposed as blobs through `pq_raw()`.
+
+### Decoders
+
+Each decoder takes the cell bytes and length from `PQgetvalue()` and `PQgetlength()`, in network byte order,
+and returns the same R value that the text parser returns today, unless listed under "Behavior changes".
+The layouts follow the server's `*_send()` functions.
+
+- `bool`: one byte.
+- `int2`, `int4`: 2 and 4 bytes, both `DT_INT`; told apart by `PQgetlength()` or the OID.
+- `oid`: unsigned 4 bytes; cast to `int` it wraps exactly as `atoi()` does today (see open question 6).
+- `int8`: 8 bytes into `integer64`.
+- `float4`, `float8`: IEEE 754, 4 or 8 bytes (see "Behavior changes" for `float4`).
+- `numeric`: `ndigits`, `weight`, `sign`, `dscale`, then base-10000 digits.
+  The special values NaN, `Infinity`, and `-Infinity` (PostgreSQL 14 and later) are signalled in `sign`.
+  To stay bit-identical to today's `atof()`, the decoder writes the decimal digits and calls `strtod()` (see open question 4).
+- `text`, `varchar`, `bpchar`, `name`, `unknown`, `json`: the text itself, in the client encoding, as in text format.
+- `jsonb`: a version byte (1), then the text that `jsonb_out()` would give.
+- `"char"` (OID 18): one byte; the decoder reproduces `charout()`,
+  which since PostgreSQL 15 escapes bytes above 127 as `\ooo` and before that sent the byte as is, so it needs the server version.
+- `bytea`: the raw bytes; no `PQunescapeBytea()` and no hex decoding.
+- `void`: zero bytes, still `NULL` in the blob column.
+- `uuid`: 16 bytes, formatted as lowercase `8-4-4-4-12` hex like `uuid_out()`.
+- `date`: `int32` days since 2000-01-01; `INT32_MAX` and `INT32_MIN` are `infinity` and `-infinity`, decoded as `Inf` and `-Inf`.
+- `time`: `int64` microseconds since midnight.
+- `timetz`: `time` plus an `int32` zone offset in seconds west of UTC; the offset is dropped, as today.
+- `timestamp`, `timestamptz`: `int64` microseconds since 2000-01-01 00:00:00 (UTC for `timestamptz`);
+  `INT64_MAX` and `INT64_MIN` are the infinities.
+  This requires the server parameter `integer_datetimes` to be `on`,
+  which `PQparameterStatus()` reports without a round trip; it is `on` for every server since PostgreSQL 10, where the option was removed.
+  If it is not `on`, these types are not binary-eligible.
+
+Not binary-eligible in this design, so a result with such a column stays text:
+
+- `money`: its binary form is an `int64` count of minor units, and the client still needs the number of fractional digits of `lc_monetary`,
+  which the server does not report (open question 3).
+- `interval`: today's R value is the server's text, which follows `IntervalStyle`; reproducing it from binary means reimplementing `interval_out()`.
+- `xml`: `xml_send()` may add an encoding declaration that the text output does not have.
+- Arrays, ranges, composites, network types, `tsvector`, enums, extension types, and every other OID not listed above.
+
+### Where the decoders live
+
+The text parsers and the binary decoders become shared functions with the signature `(format, oid, bytes, length) -> value`,
+so that the legacy column sources, the ALTREP columns of #632, and an Arrow sink (#631, on the row sink of #638) all use the same code.
+This is phase 1 of #632 ("shared parsers") extended by the format argument.
+For fixed-width binary types, an ALTREP chunk can store values densely, without an offset index or NUL terminators,
+which makes `Elt` and `Get_region` a load and a byte swap.
+
+### Parameters
+
+Parameters stay in text format, with `blob` parameters in binary as today (see open question 5).
+Binary parameters would avoid formatting numbers and timestamps in R,
+but they require the client to know each parameter's type, which today the server infers from the query.
+
+### Redshift and other PostgreSQL-compatible servers
+
+- Redshift is based on an old PostgreSQL release and documents only a subset of the protocol.
+  Whether it returns binary results for every eligible type, `numeric` in particular, is not verified (no Redshift cluster was available).
+- Other servers that speak the protocol (CockroachDB, YugabyteDB, Materialize, and others) vary in their binary support.
+- A connection argument controls the format (open question 1).
+  `Redshift()` connections default to text.
+
+### Behavior changes users would see
+
+The fallback limits changes to eligible types; the prototype's differential test pins them down (see "Benchmark").
+
+- `float4`: PostgreSQL 12 and later send the shortest decimal that round-trips the `float4`, such as `0.1`,
+  which `atof()` reads as the double nearest to 0.1.
+  Binary delivers the `float4` itself, which widens to `0.100000001490116`.
+  The binary value is the stored value; the text value is closer to what users typed (open question 4).
+- `float8` on servers before PostgreSQL 12: text output has 15 significant digits unless `extra_float_digits` is raised,
+  so values lose precision today; binary is exact.
+- `date`, `timestamp`, `timestamptz`: `infinity`, BC dates, and years beyond 9999 become correct in binary,
+  independently of #660.
+- `bytea`: identical values, without the hex escape and unescape.
+- `timestamptz` no longer depends on the session's `TimeZone` or `DateStyle` for parsing;
+  the values were already instants, so results are the same.
+
+## Benchmark
+
+To be filled in from the prototype on branch `claude/binary-transport-prototype`.
+
+## Relation to other work
+
+- #659 (`money`): unaffected, since results with `money` stay text; its parser remains the path for `money`.
+  If open question 3 picks a binary decoder, #659's parser is still needed for `immediate = TRUE` and for servers in text mode.
+- #660 (dates): still needed for text results (`immediate = TRUE`, Redshift, fallback);
+  binary results get infinity and BC dates right without it.
+- #632 (ALTREP): the chunk stores bytes plus a format flag per column, as that design anticipates under "Text versus binary format".
+  The shared decoders replace its phase 1 parsers.
+- #638 (row sink): no interface change is needed, because sinks read `PQfformat()` from the result they get in `append()`.
+
+## Phases
+
+Each phase is one pull request.
+
+1. Shared decoders with text and binary variants, unit-tested against the server's own output for edge values; no change in behavior.
+2. The binary switch: eligibility check after `PQdescribePrepared()`, `resultFormat = 1`, `PQfformat()`-driven decoding,
+   the connection argument, and the differential tests that run the whole suite in both formats.
+3. Optional: binary decoders for more types (`money`, `interval`), depending on open questions 3 and 4.
+
+## Open questions
+
+Posted as separate comments on the pull request.
+
+1. Is binary the default, and how is it switched?
+2. What happens with `immediate = TRUE`?
+3. Does `money` get a binary decoder?
+4. Is the `float4` widening accepted, and how is `numeric` converted?
+5. Are parameters sent in binary format too?
+6. Does `oid` keep wrapping until its own fix?
