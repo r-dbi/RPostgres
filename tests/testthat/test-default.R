@@ -94,16 +94,37 @@ test_that("the fallback host reaches dbConnect() once, with a timeout", {
   )
   withr::local_envvar(PGCONNECT_TIMEOUT = NA)
   expect_identical(connect_default(host = NULL, dbname = "db"), "con")
-  expect_identical(calls[[1]], list(dbname = "db"))
+  expect_identical(calls[[1]], list(host = NULL, dbname = "db"))
   expect_identical(
     calls[[2]],
-    list(dbname = "db", host = "/a", connect_timeout = "5")
+    list(host = "/a", dbname = "db", connect_timeout = "5")
   )
 
   calls <- list()
   withr::local_envvar(PGCONNECT_TIMEOUT = "2")
   connect_default(dbname = "db")
   expect_identical(calls[[2]], list(dbname = "db", host = "/a"))
+})
+
+test_that("NULL arguments other than the host reach dbConnect()", {
+  local_default_host()
+  calls <- list()
+  local_mocked_bindings(
+    default_host_candidates = function(args) list(NULL),
+    dbConnect = function(drv, ...) {
+      calls[[length(calls) + 1]] <<- list(...)
+      "con"
+    }
+  )
+  connect_default(timezone = NULL, timezone_out = NULL)
+  expect_identical(calls[[1]], list(timezone = NULL, timezone_out = NULL))
+})
+
+test_that("postgresDefault(timezone = NULL) keeps the server's time zone", {
+  con <- postgresDefault(timezone = NULL)
+  on.exit(dbDisconnect(con))
+  server_tz <- dbGetQuery(con, "SHOW timezone")[[1]]
+  expect_identical(con@timezone, server_tz)
 })
 
 test_that("postgresHasDefault() returns FALSE quickly without a server", {

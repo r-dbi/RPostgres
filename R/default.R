@@ -28,7 +28,8 @@
 #' unless `connect_timeout` or `PGCONNECT_TIMEOUT` is set.
 #' A server that answers with an error, such as a failed authentication
 #' or a missing database, ends the search,
-#' and so does a libpq message in another language than English.
+#' The attempts run with `LANGUAGE=en`,
+#' so that libpq's messages can be told apart.
 #'
 #' Other PostgreSQL clients, such as sqlx for Rust and pgx for Go,
 #' look for the local server in the same places.
@@ -85,15 +86,21 @@ postgresDefault <- function(...) {
 }
 
 connect_default <- function(...) {
+  # Keep NULL arguments: `timezone = NULL` differs from the default.
+  # connect_host() replaces a `host = NULL` entry.
   args <- list(...)
-  args <- args[lengths(args) > 0]
   hosts <- default_host_candidates(args)
 
   errors <- character()
   while (length(hosts) > 0) {
     host <- hosts[[1]]
     hosts <- hosts[-1]
-    con <- tryCatch(connect_host(host, args), error = identity)
+    # English messages, so that is_connection_failure() can read them
+    # (gettext reads LANGUAGE on each call, strerror() too)
+    con <- withr::with_envvar(
+      c(LANGUAGE = "en"),
+      tryCatch(connect_host(host, args), error = identity)
+    )
     if (!inherits(con, "error")) {
       the$default_host <- host
       return(con)
@@ -178,6 +185,10 @@ has_default_target <- function(args) {
   any(nzchar(Sys.getenv(env_vars)))
 }
 
+# Internal, for tests only: holds the host of the last successful
+# connect_default() call (`NULL` for libpq's defaults).
+# It is not tied to PGHOST or the port and never cleared,
+# so it is only meant for one test run with fixed settings.
 the <- new.env(parent = emptyenv())
 
 # Connection arguments for code that cannot call postgresDefault(),
