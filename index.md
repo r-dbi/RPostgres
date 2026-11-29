@@ -51,12 +51,6 @@ It is explicitly not trying to:
 - translate R code into SQL: queries are handed to `dbSendQuery()` and friends as SQL strings
 - bundle a client library: no `libpq` source ships with the package;
   the build links the one the platform provides and downloads a prebuilt binary where that one is missing or unsuitable
-- reproduce the full driver/connection/result generality the original DBI design imagined:
-  a driver has no real state and a PostgreSQL connection can only have one result set,
-  so the driver class is an empty class used only for method dispatch,
-  and a new query on a connection invalidates any result set still open on it,
-  cancelling its query if unfinished
-- offer the whole specification on Redshift, where BLOBs are not supported
 
 ## Installation
 
