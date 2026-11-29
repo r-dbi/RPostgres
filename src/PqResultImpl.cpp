@@ -4,6 +4,7 @@
 #include "DbResult.h"
 #include "DbColumnStorage.h"
 #include "PqDataFrame.h"
+#include "DeferredWarnings.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -424,10 +425,8 @@ cpp11::list PqResultImpl::fetch_rows(const int n_max, int& n) {
   PqDataFrame data(this, cache.names_, n_max, cache.types_);
 
   if (complete_ && data.get_ncols() == 0) {
-    cpp11::warning(
-      std::string(
-        "Don't need to call dbFetch() for statements, only for queries"
-      )
+    defer_warning(
+      "Don't need to call dbFetch() for statements, only for queries"
     );
   }
 
