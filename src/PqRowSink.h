@@ -13,8 +13,10 @@
 // so a sink does not check for them itself.
 // A sink may throw a C++ exception, but must not longjmp past C++ objects:
 // call R through cpp11 or cpp11::unwind_protect().
-// After a throw, the sink is discarded,
-// and the row that append() failed on is delivered again by the next fetch.
+// After a throw, the caller of fetch_into() discards the sink.
+// If append() throws, the next fetch delivers that row again.
+// If step() or the interrupt check throws,
+// the rows appended in that call count as fetched and are lost with the sink.
 class PqRowSink {
 public:
   virtual ~PqRowSink() {}
@@ -22,13 +24,16 @@ public:
   // Called once per fetch_into(), before the first append(),
   // with the column cache as the last step() left it:
   // names, type OIDs, type modifiers (PQfmod()), and R data types.
-  // The type modifiers come from the first result that described the columns;
+  // The type modifiers come from the first description of the columns:
+  // PQdescribePrepared() for a prepared query,
+  // the first result with columns for an immediate one;
   // later results are checked for the same names and OIDs only.
   // The cache is final then, with one exception:
   // for an immediate multi-statement query whose first row-bearing result has
   // no columns, a later statement fills the cache during the loop.
-  // The sink keeps the columns it got here,
-  // zero for the data frame sink (pinned in test-immediate.R).
+  // The arguments refer to that live cache,
+  // so the sink copies what it needs here and keeps no reference;
+  // the data frame sink keeps zero columns then (pinned in test-immediate.R).
   virtual void begin(
     const std::vector<std::string>& names,
     const std::vector<Oid>& oids,

@@ -171,9 +171,9 @@ DATA_TYPE PqResultImpl::_cache::get_column_type_from_oid(const Oid type) {
 
 std::vector<Oid> PqResultImpl::_cache::get_column_oids(PGresult* spec) {
   std::vector<Oid> oids;
-  int ncols_ = PQnfields(spec);
-  oids.reserve(ncols_);
-  for (int i = 0; i < ncols_; ++i) {
+  int ncols = PQnfields(spec);
+  oids.reserve(ncols);
+  for (int i = 0; i < ncols; ++i) {
     Oid oid = PQftype(spec, i);
     oids.push_back(oid);
   }
@@ -182,9 +182,9 @@ std::vector<Oid> PqResultImpl::_cache::get_column_oids(PGresult* spec) {
 
 std::vector<int> PqResultImpl::_cache::get_column_fmods(PGresult* spec) {
   std::vector<int> fmods;
-  int ncols_ = PQnfields(spec);
-  fmods.reserve(ncols_);
-  for (int i = 0; i < ncols_; ++i) {
+  int ncols = PQnfields(spec);
+  fmods.reserve(ncols);
+  for (int i = 0; i < ncols; ++i) {
     fmods.push_back(PQfmod(spec, i));
   }
   return fmods;
