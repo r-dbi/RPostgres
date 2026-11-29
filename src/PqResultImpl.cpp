@@ -63,7 +63,7 @@ PqResultImpl::~PqResultImpl() {
 
 PqResultImpl::_cache::_cache() : initialized_(false), ncols_(0), nparams_(0) {}
 
-void PqResultImpl::_cache::set(PGresult* spec) {
+void PqResultImpl::_cache::set(PGresult* spec, bool enforce_result) {
   // always: should be fast
   if (nparams_ == 0) {
     nparams_ = PQnparams(spec);
@@ -82,9 +82,10 @@ void PqResultImpl::_cache::set(PGresult* spec) {
     return;
   }
 
-  initialized_ = true;
+  initialized_ = enforce_result;
   names_ = new_names;
   oids_ = new_oids;
+  fmods_ = get_column_fmods(spec);
   types_ = get_column_types(oids_, names_);
   known_ = get_column_known(oids_);
   ncols_ = names_.size();
@@ -171,13 +172,23 @@ DATA_TYPE PqResultImpl::_cache::get_column_type_from_oid(const Oid type) {
 
 std::vector<Oid> PqResultImpl::_cache::get_column_oids(PGresult* spec) {
   std::vector<Oid> oids;
-  int ncols_ = PQnfields(spec);
-  oids.reserve(ncols_);
-  for (int i = 0; i < ncols_; ++i) {
+  int ncols = PQnfields(spec);
+  oids.reserve(ncols);
+  for (int i = 0; i < ncols; ++i) {
     Oid oid = PQftype(spec, i);
     oids.push_back(oid);
   }
   return oids;
+}
+
+std::vector<int> PqResultImpl::_cache::get_column_fmods(PGresult* spec) {
+  std::vector<int> fmods;
+  int ncols = PQnfields(spec);
+  fmods.reserve(ncols);
+  for (int i = 0; i < ncols; ++i) {
+    fmods.push_back(PQfmod(spec, i));
+  }
+  return fmods;
 }
 
 std::vector<DATA_TYPE> PqResultImpl::_cache::get_column_types(
@@ -239,7 +250,7 @@ void PqResultImpl::prepare() {
   }
 
   pSpec_ = spec;
-  cache.set(spec);
+  cache.set(spec, false);
 }
 
 void PqResultImpl::init(bool params_have_rows) {
@@ -302,20 +313,12 @@ void PqResultImpl::bind(const cpp11::list& params) {
 }
 
 cpp11::list PqResultImpl::fetch(const int n_max) {
-  if (!ready_) {
-    cpp11::stop("Query needs to be bound before fetching");
-  }
-
-  int n = 0;
-  cpp11::list out;
-
   if (n_max != 0) {
-    out = fetch_rows(n_max, n);
-  } else {
-    out = peek_first_row();
+    return fetch_rows(n_max);
   }
 
-  return out;
+  check_ready();
+  return peek_first_row();
 }
 
 cpp11::list PqResultImpl::get_column_info() {
@@ -419,29 +422,39 @@ void PqResultImpl::after_bind(bool params_have_rows) {
   }
 }
 
-cpp11::list PqResultImpl::fetch_rows(const int n_max, int& n) {
-  n = (n_max < 0) ? 100 : n_max;
+cpp11::list PqResultImpl::fetch_rows(const int n_max) {
+  PqDataFrameSink sink(cache.names_, n_max, cache.types_);
+  fetch_into(sink);
 
-  PqDataFrame data(this, cache.names_, n_max, cache.types_);
+  cpp11::writable::list ret = sink.get_data();
+  add_oids(ret);
+  return ret;
+}
 
-  if (complete_ && data.get_ncols() == 0) {
+void PqResultImpl::fetch_into(PqRowSink& sink) {
+  check_ready();
+
+  if (complete_ && cache.ncols_ == 0) {
     defer_warning(
       "Don't need to call dbFetch() for statements, only for queries"
     );
   }
 
-  while (!complete_) {
-    data.set_col_values();
-    step();
-    nrows_++;
-    if (!data.advance()) {
-      break;
-    }
-  }
+  // step() has run since the last bind_row(), see PqRowSink::begin()
+  sink.begin(cache.names_, cache.oids_, cache.fmods_, cache.types_);
 
-  cpp11::writable::list ret = data.get_data();
-  add_oids(ret);
-  return ret;
+  // pRes_ holds the next row-bearing result until complete_
+  int n = 0;
+  while (!complete_ && sink.remaining() != 0) {
+    const int ntuples = PQntuples(pRes_);
+    sink.append(pRes_);
+    step();
+    nrows_ += ntuples;
+    if ((n + ntuples) / 1024 != n / 1024) {
+      cpp11::check_user_interrupt();
+    }
+    n += ntuples;
+  }
 }
 
 void PqResultImpl::step() {
@@ -477,6 +490,12 @@ bool PqResultImpl::step_run() {
 
   // We're done, but we need to call PQgetResult until it returns NULL
   if (PQresultStatus(pRes_) == PGRES_TUPLES_OK) {
+    // A result without rows still describes its columns,
+    // which can differ from what the prepare step reported (e.g. pg_duckdb).
+    // Immediate queries can run several statements, whose columns may differ.
+    if (need_cache_reset && !immediate_) {
+      cache.set(pRes_, true);
+    }
     step_done();
     return true;
   }
@@ -497,7 +516,7 @@ bool PqResultImpl::step_run() {
   }
 
   if (need_cache_reset) {
-    cache.set(pRes_);
+    cache.set(pRes_, true);
   }
 
   if (status == PGRES_SINGLE_TUPLE) {
@@ -536,6 +555,12 @@ cpp11::list PqResultImpl::peek_first_row() {
   return ret;
 }
 
+void PqResultImpl::check_ready() const {
+  if (!ready_) {
+    cpp11::stop("Query needs to be bound before fetching");
+  }
+}
+
 void PqResultImpl::conn_stop(const char* msg) const {
   DbConnection::conn_stop(pConn_, msg);
 }
@@ -560,8 +585,12 @@ void PqResultImpl::add_oids(cpp11::writable::list& data) const {
   data.attr("without_tz") = is_without_tz;
 }
 
-PGresult* PqResultImpl::get_result() {
+const PGresult* PqResultImpl::get_result() {
   return pRes_;
+}
+
+int PqResultImpl::get_row() {
+  return 0;
 }
 
 // checks user interrupts while waiting for the first row of data to be ready

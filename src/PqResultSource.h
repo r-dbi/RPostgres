@@ -7,7 +7,8 @@ public:
   virtual ~PqResultSource();
 
 public:
-  virtual PGresult* get_result() = 0;
+  virtual const PGresult* get_result() = 0;
+  virtual int get_row() = 0;
 };
 
 #endif  // RPOSTGRES_PQRESULTSOURCE_H

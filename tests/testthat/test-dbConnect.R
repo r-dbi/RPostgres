@@ -54,6 +54,33 @@ test_that("passing other options parameters", {
   expect_identical(r$application_name, "apple")
 })
 
+test_that("tables in a schema are listed by prefix and via search_path", {
+  con <- postgresDefault()
+  withr::defer(dbDisconnect(con))
+  schema <- basename(tempfile("rpostgres_test_"))
+  quoted_schema <- dbQuoteIdentifier(con, schema)
+  dbExecute(con, paste0("CREATE SCHEMA ", quoted_schema))
+  withr::defer(dbExecute(con, paste0("DROP SCHEMA ", quoted_schema)))
+  table <- Id(schema = schema, table = "schema_demo")
+  dbWriteTable(con, table, data.frame(a = 1L))
+  withr::defer(dbRemoveTable(con, table))
+
+  objects <- dbListObjects(con, Id(schema = schema))
+  expect_equal(nrow(objects), 1L)
+  expect_equal(objects$table[[1]], table)
+  expect_false(objects$is_prefix[[1]])
+
+  con2 <- postgresDefault(options = paste0("-c search_path=", quoted_schema))
+  withr::defer(dbDisconnect(con2))
+  expect_equal(dbListTables(con2), "schema_demo")
+
+  con3 <- postgresDefault(
+    options = paste0("-c search_path=", quoted_schema, ",public")
+  )
+  withr::defer(dbDisconnect(con3))
+  expect_true("schema_demo" %in% dbListTables(con3))
+})
+
 test_that("error if passing unkown parameters", {
   skip_on_cran()
   expect_error(
