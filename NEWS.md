@@ -1,297 +1,65 @@
-# RPostgres 1.4.10.9021 (2026-11-28)
+# RPostgres 1.5.0 (2026-11-30)
 
-## Chore
+## Breaking changes
 
-- Declare every vignette builder in DESCRIPTION (#622).
+- Errors reported by the server are now classed rlang errors that carry the SQLSTATE and the other libpq diagnostic fields (`detail`, `hint`, `position`, `internal_query`, `context`, `schema`, `table`, `column`, `constraint`, ...), see `?"RPostgres-conditions"` (@schochastics, #581, #666, #671).
+  The message is formatted as rlang bullets instead of libpq's `ERROR:`/`DETAIL:`/`LINE n:` text, and also shows the internal query of dynamic SQL, so code that matches the old message text must be updated.
+  Errors detected by libpq itself, such as a lost connection, an interrupted query or a failed `select()` on the socket, are also `RPostgres_error` conditions, without a SQLSTATE; errors from `dbConnect()` stay ordinary errors.
+  A warning raised during the failing call, such as a failed `PQcancel()`, is no longer signaled but carried in the error's `warnings` field.
+  Match the class instead:
 
-- Tidy DESCRIPTION with usethis::use_tidy_description() (#621).
+  ```r
+  tryCatch(
+    dbExecute(con, "INSERT INTO t (id) VALUES (1)"),
+    RPostgres_error_23505 = function(e) {
+      message("Duplicate key in ", e$table, ": ", e$detail)
+    }
+  )
+  ```
 
-## Continuous integration
-
-- Sync the workflows with cynkra/cynkratemplate (#620).
-
-- Sync the workflows with cynkra/cynkratemplate (#619).
-
-
-# RPostgres 1.4.10.9020 (2026-10-11)
-
-## Chore
-
-- Auto-update from GitHub Actions (#617).
-
-
-# RPostgres 1.4.10.9019 (2026-09-27)
-
-## Bug fixes
-
-### ci
-
-- Restore the custom `before-install` and `after-install` actions (#616).
-
-## Continuous integration
-
-- Run coverage checks after pkgdown push.
-
-## Testing
-
-- Drop the unused astyle helper (#614).
-
-## Uncategorized
-
-- Feat(ci): Render `README.md` and `index.md` in CI (cynkra/cynkratemplate#118).
-
-- Feat(ci): Run R-hub checks on every `cran-*` push, through `rhub-setup` and `rhub-check` actions (cynkra/cynkratemplate#145).
-
-- Feat(ci): Report coverage on pull requests from this repository (cynkra/cynkratemplate#146).
-
-- Ci: Bound every job with `timeout-minutes` (cynkra/cynkratemplate#144).
-
-- Fix(revdep2): Let a slice with no packages check nothing instead of failing (cynkra/cynkratemplate#150).
-
-- Feat: Build a binary package in every check job and share it as an artifact (cynkra/cynkratemplate#141).
-
-- Fix(ci): Collect the fleet's workflow fixes after the move to central actions (cynkra/cynkratemplate#139).
-
-
-# RPostgres 1.4.10.9018 (2026-09-15)
-
-## Documentation
-
-- Break lines at meaning boundaries (#606).
-
-- Point the coverage badge at the branch that exists (#599, #605).
-
-- Use `pak::pak()` for the development install (#602).
-
-
-# RPostgres 1.4.10.9017 (2026-09-13)
-
-## Chore
-
-- Remove Copilot setup steps.
-
-- Record the v1.4.8 tag on the mainline (#604).
-
-## Uncategorized
-
-- Refactor(ci): Serve the actions from this repository instead of copying them (cynkra/cynkratemplate#121).
-
-- Refactor(ci): Move every script out of the workflows and into a named action (cynkra/cynkratemplate#120).
-
-- Refactor(ci): Make an action of what the workflows say more than once.
-
-- Refactor(ci): Move every script that could change out of the workflows.
-
-- Refactor(ci): Extract the last three scripts, which only a named action can hold.
-
-- Fix(fledge): Push the bump to the default branch wherever that is allowed (cynkra/cynkratemplate#117).
-
-- Fix(ci): Make a failing `rcc` run say what failed, and link to it (cynkra/cynkratemplate#115).
-
-- Fix(ci): Exempt deprecation warnings from the roxygenize warning gate (cynkra/cynkratemplate#114).
-
-
-# RPostgres 1.4.10.9016 (2026-09-13)
-
-## Bug fixes
-
-### ci
-
-- Drop the ARM64 Windows entry, which has no PostgreSQL server (#601).
+- Dates and timestamps are parsed with bounds checks (#660).
+  `infinity` and `-infinity` now become `Inf` and `-Inf`, BC dates give astronomical years (1 BC is year 0), and years beyond 9999 are read correctly, where these values previously came back as garbage.
+  Offsets from UTC with seconds, as PostgreSQL emits for local mean time, are honored.
+  A value in any other unexpected shape gives `NA`.
 
 ## Features
 
-### ci
+- RPostgres reexports the Arrow generics from DBI, so they work without attaching DBI (#634):
 
-- Align the `revdep2`, `revdep4` and `revdepx` subsystems with `rigraph`.
+  ```r
+  con <- DBI::dbConnect(RPostgres::Postgres())
+  RPostgres::dbGetQueryArrow(con, "SELECT 1 AS a")
+  ```
 
-## Uncategorized
+- `dbGetQueryArrow()` and `dbSendQueryArrow()` accept a nanoarrow stream in `params`, which is bound with `dbBindArrow()`; if binding `params` fails, `dbSendQuery()` clears the new result instead of leaving an open result set behind (#662).
+  Parameters are matched to `$1`, `$2`, ... by position, so the error for a stream with named columns now explains how to bind it (#658):
 
-- Perf(revdepx): Compile the revdeps' checks through ccache.
+  ```r
+  params <- nanoarrow::as_nanoarrow_array_stream(unname(data.frame(1L, "a")))
+  dbGetQueryArrow(con, "SELECT $1::int AS x, $2::text AS y", params = params)
+  ```
 
-
-# RPostgres 1.4.10.9015 (2026-09-05)
-
-## Bug fixes
-
-### ci
-
-- Backport kit fixes from `rigraph`, `duckdb-r` and `dm`.
-
-
-# RPostgres 1.4.10.9014 (2026-08-08)
-
-## Continuous integration
-
-- Wrap the commit status update into an action.
-
-- Route ccache through one-word compiler wrappers on Unix.
-
-- Name every step and restore the log entry `setup-pandoc` swallows.
-
-
-# RPostgres 1.4.10.9013 (2026-08-06)
-
-## Continuous integration
-
-- Add sharded `revdep2` workflow.
-
-## Uncategorized
-
-- Ci: Harden `workflow_run` workflows against untrusted pull requests (#106).
-
-- Ci: Pin third-party actions to commits and let Renovate keep them pinned (#105).
-
-
-# RPostgres 1.4.10.9012 (2026-08-05)
-
-## Chore
-
-- Auto-update from GitHub Actions (#595).
-
-## Continuous integration
-
-- Remove unused pr-commands workflow.
-
-## Uncategorized
-
-- Ci: Give every workflow and job an explicit `permissions` block (#103).
-
-- Ci: Pass workflow context through the environment, not into script text (#102).
-
-- Ci: Add a Windows arm64 (`windows-11-arm`) check on R-release (#99).
-
-
-# RPostgres 1.4.10.9011 (2026-07-28)
+- Prepared queries take their column names and types from the executed statement instead of enforcing those reported by the prepare step, also for empty results, for compatibility with pg_duckdb (@toppyy, #539, #676).
 
 ## Bug fixes
 
-### ci
+- Column names, file names and server messages are no longer interpreted as a printf format in errors and warnings (#665).
 
-- Emit empty package matrix when there are no (rev)deps.
+- Warnings raised while a result or connection is in use are signaled only after the C++ code is done with it, so a calling handler can no longer free the result or close the connection under it (#669).
 
-## Continuous integration
+- Add a `cleanup` script that removes `src/Makevars` and `configure.log` (#585).
 
-- Remove stale workflow.
+- Windows builds with Rtools use the vendored Boost headers (#656).
 
-- Install `tzdata-legacy` on Ubuntu 26.04 (#593).
+## Documentation
 
-- Lock down `format-suggest` egress (audit → block).
+- Explain the default socket directory of `dbConnect()` and how to override it with `host` or `PGHOST` (#673).
 
-- Run on Ubuntu 26.04.
+- Show how to find tables in a non-default schema (@LeonidasZhak, #583, #675).
 
-- Align workflows with template.
+- State the goals and non-goals of the package and correct the README's design notes on connections and results (#607, #672).
 
-## Uncategorized
-
-- Ci: Apply matrix `env` vars in the workflow, not in custom actions (#95).
-
-- Ci: Link the responsible workflow run in snapshot update PRs (#96).
-
-- Ci: Harden `format-suggest` against `pull_request_target` pwn requests (#93).
-
-
-# RPostgres 1.4.10.9010 (2026-06-21)
-
-## Chore
-
-- Auto-update from GitHub Actions (#582).
-
-
-# RPostgres 1.4.10.9009 (2026-05-24)
-
-## Continuous integration
-
-- Update ccache-action reference.
-
-- Bump action version.
-
-
-# RPostgres 1.4.10.9008 (2026-05-16)
-
-- Ci: Unify fledge.yaml across cynkratemplate and fledge (#86).
-
-
-# RPostgres 1.4.10.9007 (2026-05-13)
-
-## Chore
-
-- Add ccache to `.gitignore` and `.Rbuildignore`.
-
-## Continuous integration
-
-- Create snapshot update PR against correct branch.
-
-- Add reference to `/apply-patch` workflow in commit message.
-
-- Clarify rationale for not deploying on schedule.
-
-- Only run fledge on pushes to main.
-
-- Tweak fledge workflow and ccache action.
-
-
-# RPostgres 1.4.10.9006 (2026-05-06)
-
-## Continuous integration
-
-- Cosmetics.
-
-- Bump action versions.
-
-- Align fledge workflow.
-
-- Harmonize.
-
-
-# RPostgres 1.4.10.9005 (2026-05-05)
-
-## Chore
-
-- Auto-update from GitHub Actions (#565).
-
-
-# RPostgres 1.4.10.9004 (2026-03-22)
-
-## Chore
-
-- Auto-update from GitHub Actions (#562).
-
-
-# RPostgres 1.4.10.9003 (2026-03-14)
-
-## Chore
-
-- Auto-update from GitHub Actions (#560).
-
-
-# RPostgres 1.4.10.9002 (2026-03-13)
-
-## Chore
-
-- Auto-update from GitHub Actions (#558).
-
-- Auto-update from GitHub Actions (#556).
-
-
-# RPostgres 1.4.10.9001 (2026-03-08)
-
-## Chore
-
-- Auto-update from GitHub Actions (#554).
-
-
-# RPostgres 1.4.10.9000 (2026-02-16)
-
-- Merge tag 'v1.4.9'.
-
-- New `postgresExportLargeObject()` function for exporting large objects to files (#519, #520).
-
-- Remove plogr (#545).
-
-- Format C++ code with clang-format.
-
-- Add comprehensive GitHub Copilot instructions (#522).
+- Use `pak::pak()` for the development install (#602).
 
 
 # RPostgres 1.4.10 (2026-02-15)
