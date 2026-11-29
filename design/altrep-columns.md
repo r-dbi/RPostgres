@@ -993,8 +993,8 @@ Each question lists the alternatives, the recommended one first, and says where 
       like a binary result.
       There is one parse per cell, `No_NA` is accurate, decoder failures and range warnings come from `dbFetch()`,
       and the memory figures of text results are close to those of binary results
-      (the same for `int4`, `int8`, `float8`, and the timestamps; larger for `bool`, `int2`, and `date`,
-      which are stored at R's width, and for `numeric`, which keeps its text).
+      (the same for `int4`, `int8`, `float8`, `time`, and the timestamps;
+      larger for `bool`, `int2`, `float4`, and `date`, which are stored at R's width).
       The text bytes are kept only where the exactness of `pq_text()` needs them (`numeric`).
       This departs from "holds whatever libpq returns" in that these text cells are held decoded,
       and parsing is not deferred for them; the creation of R objects still is.
