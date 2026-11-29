@@ -26,6 +26,16 @@
 #'   See <https://www.postgresql.org/docs/current/libpq-pgpass.html> for more details.
 #' @param host,port Host and port.
 #'   If `NULL`, will be retrieved from `PGHOST` and `PGPORT` env vars.
+#'   If neither the argument, the environment variable, nor a service sets the host,
+#'   libpq connects to a Unix-domain socket in the directory compiled into the libpq that is loaded at run time.
+#'   That directory is `/var/run/postgresql` in the libpq packaged by Debian and Ubuntu,
+#'   but `/tmp` in a libpq built from the upstream sources,
+#'   such as a PostgreSQL installed from source or some third-party distributions.
+#'   If the server's socket lives elsewhere, `dbConnect()` fails with an error such as
+#'   `connection to server on socket "/tmp/.s.PGSQL.5432" failed`.
+#'   Pass the socket directory as `host`, for instance `host = "/var/run/postgresql"`,
+#'   or set the `PGHOST` environment variable, for instance in `~/.Renviron`.
+#'   See [postgresHasDefault()] for checking whether the defaults lead to a working connection.
 #' @param service Name of service to connect as.
 #'   If `NULL`, will be ignored.
 #'   Otherwise, connection parameters will be loaded from the pg_service.conf file and used.

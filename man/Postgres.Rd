@@ -40,7 +40,17 @@ it will not be parsed as a connection string
 (internally, \code{expand_dbname} is set to \code{false} in the call to \href{https://www.postgresql.org/docs/current/libpq-connect.html}{\code{PQconnectdbParams()}}).}
 
 \item{host, port}{Host and port.
-If \code{NULL}, will be retrieved from \code{PGHOST} and \code{PGPORT} env vars.}
+If \code{NULL}, will be retrieved from \code{PGHOST} and \code{PGPORT} env vars.
+If neither the argument, the environment variable, nor a service sets the host,
+libpq connects to a Unix-domain socket in the directory compiled into the libpq that is loaded at run time.
+That directory is \verb{/var/run/postgresql} in the libpq packaged by Debian and Ubuntu,
+but \verb{/tmp} in a libpq built from the upstream sources,
+such as a PostgreSQL installed from source or some third-party distributions.
+If the server's socket lives elsewhere, \code{dbConnect()} fails with an error such as
+\verb{connection to server on socket "/tmp/.s.PGSQL.5432" failed}.
+Pass the socket directory as \code{host}, for instance \code{host = "/var/run/postgresql"},
+or set the \code{PGHOST} environment variable, for instance in \verb{~/.Renviron}.
+See \code{\link[=postgresHasDefault]{postgresHasDefault()}} for checking whether the defaults lead to a working connection.}
 
 \item{user, password}{User name and password.
 If \code{NULL}, will be retrieved from \code{PGUSER} and \code{PGPASSWORD} envvars, or from the appropriate line in \verb{~/.pgpass}.
