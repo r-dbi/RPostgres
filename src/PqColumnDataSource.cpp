@@ -37,6 +37,113 @@ int64_t PqColumnDataSource::fetch_int64() const {
   return boost::lexical_cast<int64_t>(get_result_value());
 }
 
+namespace {
+
+inline bool is_digit(char c) {
+  return c >= '0' && c <= '9';
+}
+
+// Parses the text output of a money value.
+// Its format depends on the server's lc_monetary setting,
+// as in "$1,234.56", "-1.234,56 \u20ac", "CHF- 1\u2019234.50", "($1.00)",
+// or "1,234.500-" after an Arabic currency symbol that contains dots.
+// Everything before the first digit and after the last one
+// is the currency symbol and the sign.
+// Between them, PostgreSQL's cash_out() writes digit groups
+// joined by a thousands separator of any length,
+// and, unless the locale has no fractional digits,
+// a single-byte decimal separator before the last group.
+// Returns false if the text cannot be parsed unambiguously.
+// With a single single-byte separator followed by three or four digits,
+// "1,234" is 1234 in ja_JP (no fractional digits)
+// and 1.234 in sq_AL (three fractional digits).
+bool parse_money(const char* value, double* out) {
+  const char* begin = value;
+  while (*begin != '\0' && !is_digit(*begin)) {
+    ++begin;
+  }
+  if (*begin == '\0') {
+    return false;
+  }
+  const char* end = value + strlen(value);
+  while (!is_digit(end[-1])) {
+    --end;
+  }
+
+  // The sign sits outside the digits, possibly next to the currency symbol:
+  // a minus sign, or parentheses around the amount.
+  bool negative = false;
+  bool open_paren = false;
+  for (const char* p = value; p < begin; ++p) {
+    if (*p == '-') negative = true;
+    if (*p == '(') open_paren = true;
+  }
+  for (const char* p = end; *p != '\0'; ++p) {
+    if (*p == '-') negative = true;
+    if (*p == ')' && open_paren) negative = true;
+  }
+
+  // Split into digit groups and the separators between them.
+  std::vector<std::string> groups;
+  std::vector<std::string> seps;
+  for (const char* p = begin; p < end;) {
+    const char* q = p;
+    while (q < end && is_digit(*q)) ++q;
+    groups.push_back(std::string(p, q));
+    if (q == end) break;
+    p = q;
+    while (p < end && !is_digit(*p)) ++p;
+    seps.push_back(std::string(q, p));
+  }
+
+  // The number of leading separators that are thousands separators.
+  const size_t n_seps = seps.size();
+  size_t n_thousands;
+  if (n_seps == 0) {
+    n_thousands = 0;
+  } else if (n_seps >= 2 && seps[n_seps - 1] != seps[n_seps - 2]) {
+    // Two kinds of separators: the last one is the decimal separator.
+    if (seps[n_seps - 1].size() != 1) return false;
+    n_thousands = n_seps - 1;
+  } else if (n_seps >= 2) {
+    // The same separator repeated: thousands separators only.
+    n_thousands = n_seps;
+  } else if (seps[0].size() != 1) {
+    // The decimal separator is a single byte, this one is not.
+    n_thousands = 1;
+  } else if (groups[0][0] == '0') {
+    // A leading group of thousands never starts with a zero.
+    n_thousands = 0;
+  } else if (groups[1].size() == 3 || groups[1].size() == 4) {
+    // Either a group of thousands or the fractional digits.
+    return false;
+  } else {
+    n_thousands = 0;
+  }
+
+  // Thousands separators are all the same, between groups of the same size.
+  // The leading group is no larger and has no leading zero.
+  if (n_thousands > 0) {
+    const size_t group_size = groups[1].size();
+    if (groups[0].size() > group_size || groups[0][0] == '0') return false;
+    for (size_t i = 1; i <= n_thousands; ++i) {
+      if (seps[i - 1] != seps[0]) return false;
+      if (groups[i].size() != group_size) return false;
+    }
+  }
+
+  std::string number = negative ? "-" : "";
+  for (size_t i = 0; i < groups.size(); ++i) {
+    if (i > n_thousands) number += '.';
+    number += groups[i];
+  }
+
+  *out = strtod(number.c_str(), NULL);
+  return true;
+}
+
+}  // namespace
+
 double PqColumnDataSource::fetch_real() const {
   const char* value = get_result_value();
 
@@ -46,9 +153,26 @@ double PqColumnDataSource::fetch_real() const {
     return INFINITY;
   } else if (strcmp(value, "NaN") == 0) {
     return NAN;
-  } else {
-    return atof(value);
   }
+
+  // numeric, float4 and float8 values are plain numbers.
+  char* end;
+  double ret = strtod(value, &end);
+  if (end != value && *end == '\0') {
+    return ret;
+  }
+
+  // money values carry a currency symbol and separators.
+  if (parse_money(value, &ret)) {
+    return ret;
+  }
+
+  cpp11::warning(
+    "Can't parse \"%s\" as a number unambiguously, returning NA. "
+    "Cast money columns to numeric in the query.",
+    value
+  );
+  return NA_REAL;
 }
 
 SEXP PqColumnDataSource::fetch_string() const {
