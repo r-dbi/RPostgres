@@ -80,6 +80,21 @@ Manually disconnecting a connection is not necessary with \pkg{RPostgres},
 but still recommended;
 if you delete the object containing the connection, it will be automatically disconnected during the next GC with a warning.
 }
+\section{Default host}{
+
+If neither the \code{host} argument, the \code{PGHOST} environment variable, nor a service sets the host,
+libpq connects to \code{localhost} on Windows.
+On Unix-like systems, it connects to a Unix-domain socket in the directory compiled into the libpq that is loaded at run time.
+That directory is \verb{/var/run/postgresql} in the libpq packaged by some distributions, e.g. Debian and Ubuntu,
+but \verb{/tmp} in a libpq built from the upstream sources,
+such as a PostgreSQL installed from source or some third-party distributions.
+If the server's socket lives elsewhere, \code{dbConnect()} fails with an error such as
+\verb{connection to server on socket "/tmp/.s.PGSQL.5432" failed}.
+Pass the socket directory as \code{host}, for instance \code{host = "/var/run/postgresql"},
+or set the \code{PGHOST} environment variable, for instance in \verb{~/.Renviron}.
+See \code{\link[=postgresHasDefault]{postgresHasDefault()}} for checking whether the defaults lead to a working connection.
+}
+
 \section{Schemas}{
 
 To use the tables in a schema other than \code{public} without naming the schema,
