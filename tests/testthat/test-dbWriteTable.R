@@ -233,3 +233,56 @@ if (postgresHasDefault()) {
     })
   })
 }
+
+test_that("list columns that are not lists of raw are rejected (#648)", {
+  skip_if_not(postgresHasDefault())
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+
+  df <- data.frame(id = 1:3)
+  df$x <- list(1:2, NULL, c("a", "b"))
+
+  expect_error(
+    dbWriteTable(con, "t_list_648", df, temporary = TRUE),
+    "Lists must contain raw vectors or NULL"
+  )
+  expect_false(dbExistsTable(con, "t_list_648"))
+
+  expect_error(
+    dbWriteTable(con, "t_list_648", df, temporary = TRUE, copy = FALSE),
+    "Lists must contain raw vectors or NULL"
+  )
+  expect_false(dbExistsTable(con, "t_list_648"))
+
+  dbCreateTable(
+    con,
+    "t_list_648",
+    c(id = "INTEGER", x = "BYTEA"),
+    temporary = TRUE
+  )
+  expect_error(
+    dbAppendTable(con, "t_list_648", df),
+    "Lists must contain raw vectors or NULL"
+  )
+  expect_equal(nrow(dbReadTable(con, "t_list_648")), 0L)
+})
+
+test_that("lists of raw and blobs are still written as bytea (#648)", {
+  skip_if_not(postgresHasDefault())
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+
+  df <- data.frame(id = 1:3)
+  df$x <- list(as.raw(1:2), NULL, as.raw(c(0xab, 0xff)))
+  df$y <- blob::blob(as.raw(3), NULL, raw(0))
+
+  dbWriteTable(con, "t_raw_648", df, temporary = TRUE)
+  out <- dbGetQuery(
+    con,
+    "SELECT pg_typeof(x)::text AS tx, pg_typeof(y)::text AS ty, x, y FROM t_raw_648 ORDER BY id"
+  )
+  expect_equal(out$tx, rep("bytea", 3))
+  expect_equal(out$ty, rep("bytea", 3))
+  expect_equal(as.list(out$x), df$x)
+  expect_equal(as.list(out$y), as.list(df$y))
+})
