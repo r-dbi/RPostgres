@@ -76,7 +76,8 @@ How it works on `main` today:
     The peak is therefore about two to three times the final column size.
   - The value is parsed and copied immediately; nothing of the `PGresult` survives the row.
 - Type inference is static, from the OID, in `PqResultImpl::_cache::get_column_type_from_oid()`:
-  - `int2`, `int4`, `oid` → `DT_INT` (note: `oid` is unsigned 32-bit and overflows `atoi()` above 2^31 - 1).
+  - `int2`, `int4`, `oid` → `DT_INT` (note: `oid` is unsigned 32-bit; above 2^31 - 1, `atoi()` wraps on Linux and macOS
+    and saturates at `INT_MAX` on Windows).
   - `int8` → `DT_INT64`, always stored as `integer64`.
   - `numeric`, `float4`, `float8`, `money` → `DT_REAL` (note: `money` text such as `$1,000.00` does not parse with `atof()`).
   - `char`, `name`, `text`, `bpchar`, `varchar`, `interval`, `uuid`, `unknown` → `DT_STRING`.
@@ -176,9 +177,11 @@ What #638 specifies, and what the ALTREP sink relies on:
   #667's phase 2 updates the signatures of the sinks that exist then; each sink learns to handle binary results in its own effort.
   - ALTREP phase 2 overrides whichever `begin()` is on `main` when it lands and handles text results only.
     To keep binary results away from the ALTREP sink, phase 2 forces text results on connections with `altrep = TRUE`:
-    the format decision of #667 reads a connection flag, which `altrep = TRUE` sets to text
-    (whichever of ALTREP phase 2 and #667's phase 2 lands second adds this check).
-    The format is a per-connection decision; only the chunked-rows decision is build-time (see "Draining libpq").
+    the format decision of #667 checks a per-connection "binary allowed" flag, as #667 names it,
+    which is off for `altrep = TRUE` (whichever of ALTREP phase 2 and #667's phase 2 lands second adds this check).
+    `altrep = TRUE` keeps text even when binary was requested explicitly with #667's connection argument, until phase 2b.
+    Whether binary is allowed is a per-connection setting; the format itself is still chosen per result,
+    and only the chunked-rows decision is build-time (see "Draining libpq").
   - ALTREP phase 2b overrides the five-argument `begin()`, adds binary results, and lifts the restriction.
     It depends on both ALTREP phase 2 and #667's phase 2 (see "Implementation plan").
   - The Arrow sink likewise learns binary results in the Arrow effort, not in #667.
@@ -194,13 +197,15 @@ There are two layouts per column, the first agreed with #667:
 - **Dense**, for fixed-width types:
   `bool` (1 byte), `int2` (2), `int4`, `oid`, `date`, `float4` (4), `int8`, `float8`, `time`, `timestamp`, `timestamptz` (8),
   `timetz` (12), and `uuid` (16).
+  Binary `oid` depends on #667's open question 6; until it is resolved, `oid` is not binary-eligible and stays text.
   - In binary results, values are stored at their native width, in network byte order as received,
     with a null bitmap and no offsets and no NUL.
     `append()` checks that `PQgetlength()` equals the native width and fails the fetch with an error naming the column otherwise.
     `Elt` and `Get_region` are a load plus a byte swap (plus the conversion to the R type, for example epoch shifts for dates).
   - In text results, the types with an R numeric storage are decoded once in `append()` and stored densely,
     in host byte order, as the value R stores (open question 14):
-    - `bool`, `int2`, `int4` as `int32` (R logical or integer), and `oid` as `int32` (legacy, wrapped as today) or `double` (v2);
+    - `bool`, `int2`, `int4` as `int32` (R logical or integer),
+      and `oid` as `int32` (legacy, as today on each platform: wrapped on Linux and macOS, saturated on Windows) or `double` (v2);
     - `int8` as `int64`, converted to the `bigint` target in `Elt`;
     - `float4`, `float8`, and, in the legacy mapping, `money` as `double`;
     - `date` as `double` days since 1970-01-01 (`Inf` and `-Inf` for the infinities);
@@ -211,10 +216,12 @@ There are two layouts per column, the first agreed with #667:
   - `numeric` is decoded in `append()` in both formats (text and binary) into a dense `double`,
     which serves `Elt`, the NaN check for `No_NA`, and the failure counts;
     it also keeps its captured bytes in the offsets layout, so that `pq_text()` stays exact.
+    A `numeric` column therefore holds two chains: a dense chain and an offsets chain with its index.
   - A SQL `NULL` cell occupies its slot with zero bytes and is flagged in the bitmap.
   - `Dataptr` fills `data2` one block at a time.
 - **Offsets**, for every variable-width type, for `uuid` in text results,
-  for `timetz` in text results where the target is character (v2 `pq_timetz`), and for unknown types, as described next.
+  for `timetz` in text results where the target is character (v2 `pq_timetz`), for v2 `money` (always text, see #667),
+  for the second chain of `numeric`, and for unknown types, as described next.
   Binary `bytea` is stored as raw bytes and needs no unescaping.
 
 Both layouts use the same chained, geometrically growing blocks:
@@ -301,8 +308,9 @@ This design follows the points agreed with it:
   The v2 targets are produced from the decoded values in the ALTREP code:
   - `int8` is decoded to `int64` and converted to double, integer, or `integer64` from there
     (phase 2 for text results, phase 2b for binary results), or formatted as character
-    (phase 3, for binary results once phase 2b is in);
+    (phase 3, from `int64` in either format; for binary results once phase 2b is in);
   - `oid` is decoded as unsigned and converted to double (phase 6);
+    binary `oid` waits for #667's open question 6, and until then `oid` columns are text;
   - `timetz`, which becomes `pq_timetz` over character in v2, is formatted from binary by a small formatter in RPostgres
     (time plus offset, like the server's `timetz_out()`), added in phase 6 with `pq_timetz`;
   - `uuid` uses #667's formatter.
@@ -342,7 +350,8 @@ and it decides the R storage and class.
   - built-in OIDs (below 16384, PostgreSQL's first normal object ID) map through a static table;
   - user-defined OIDs (16384 and above) always get the storage of their class family, resolved or not;
   - resolution only adds the `pq_<typname>` and `pq_<kind>` classes and attributes;
-  - one exception, from phase 5 and in v2 only: a column of a binary result whose type at execution differs from its description
+  - one exception, the v2 blob from phase 6 (with the legacy error from phase 5):
+    a column of a binary result whose type at execution differs from its description
     and has no binary decoder is stored as a blob with `pq_format = "binary"`, whatever its OID
     (see "Text versus binary format").
   - Domains need no special case: the server's `SendRowDescriptionMessage()` (`src/backend/access/common/printtup.c`)
@@ -414,7 +423,8 @@ Methods per class:
     - double storage: a value that is NaN (an `isnan()` test, not a bit-pattern comparison, since many bit patterns are NaN;
       R's `anyNA()` is true for `NaN`) for `float4`, `float8`, and `numeric`;
     - integer storage: `NA_INTEGER`, which covers the `int4` value -2147483648 and,
-      on the legacy path, `oid` values of 2^31 and above that wrap to it;
+      on the legacy path, as today on each platform, the `oid` value 2^31, which `atoi()` wraps to it on Linux and macOS
+      (on Windows, `atoi()` saturates at `INT_MAX`, which is not `NA`);
     - `bigint = "integer"`: values outside the 32-bit range and -2147483648, as `bit64::as.integer()` gives today;
     - `bigint = "integer64"`: the value -9223372036854775808, whose bits are `NA_integer64`;
     - legacy mapping with `bigint = "numeric"` or `"character"`: the same value, which is `NA` after today's conversion.
@@ -534,7 +544,8 @@ The new mapping changes results on purpose; tests compare against these lists.
 - `json`, `jsonb`, arrays, enums, and other user-defined types:
   `pq_<typname>` character → `pq_<typname>`, `pq_<kind>`, `pq_vctr` classes, over the storage of open question 9.
 - Built-in types not in any table: `pq_<typname>` character → blob with `pq_vctr` classes.
-- From phase 5, a binary-result column whose execution type differs from its description and has no binary decoder:
+- A binary-result column whose execution type differs from its description and has no binary decoder
+  (the legacy error from phase 5, the v2 blob from phase 6):
   an error in the legacy mapping → a blob with `pq_format = "binary"` in v2, whatever its OID.
 
 ### Materialization and memory
@@ -554,10 +565,14 @@ Expected sizes per cell (estimates, to be confirmed by benchmarks):
   for the offsets layout also the first index block (256 entries, 2 KiB), the null bitmap, and a few R vector headers,
   so about 5 to 7 KiB per column for a tiny result, for example up to about 0.7 MB for a one-row fetch of 100 columns.
 - Dense layout: one bit of null flag plus the stored width, with no offset and no terminator.
-  - Binary results store the wire width: `bool` 1 byte, `int2` 2, `int4` and `date` 4, `int8`, `float8`, `time`, and the timestamps 8,
-    `timetz` 12, `uuid` 16 (versus a pointer plus a `CHARSXP` of the 36-character text).
-  - Text results store the R width: `bool`, `int2`, `int4` 4 bytes; `int8` 8; `float4`, `float8`, `date`, and the time types 8,
+  - Binary results store the wire width: `bool` 1 byte, `int2` 2, `int4`, `float4`, and `date` 4,
+    `int8`, `float8`, `time`, and the timestamps 8, `timetz` 12,
+    `uuid` 16 (versus a pointer plus a `CHARSXP` of the 36-character text).
+  - Text results store the R width: `bool`, `int2`, `int4` 4 bytes; `oid` 4 (legacy) or 8 (v2);
+    `float4`, `float8`, legacy `money`, `date`, and the time types (legacy `timetz` included) 8,
     the same as the R vector they become.
+  - `int8` is stored in 8 bytes in either format, whatever its R type;
+    with `bigint = "integer"` it becomes a 4-byte R integer when materialized.
 - Offsets layout (variable-width types, text `uuid`, and text `timetz` in v2): 8 bytes of offset, the bytes plus a NUL terminator,
   one bit of null flag, and up to a quarter block of slack per block.
   - `text`: the string plus 9 bytes, versus a pointer plus a `CHARSXP` (shared for repeated values).
@@ -613,9 +628,9 @@ and `pq_unresolved` takes the place of `pq_<typname>` and `pq_<kind>` while the 
       `DateStyle` and `TimeZone`), `uuid` and `timetz` (as the server formats them), `jsonb` (without its version byte),
       and binary `bytea` (`\x` hex, as the server's default `bytea_output`).
     - Types without a formatter fail with a clear message.
-    - In the legacy mapping, the stored value of a text-decoded column is already lossy where today's decoding is:
-      `oid` values wrap above 2^31 - 1, dates and timestamps outside the range the parsers handle before #660 are wrong,
-      and `timestamptz` offsets with seconds are truncated.
+    - In the legacy mapping, the stored value of a text-decoded column is lossy where today's decoding still is
+      after phase 1, which carries #660's date and timestamp parsers:
+      `oid` values above 2^31 - 1, which wrap or saturate as today on each platform.
       `pq_text()` then formats the lossy value, so its output is exact only where the stored value is.
   - `pq_raw(x)`: the captured bytes as a `blob::blob`, `NULL` entries for SQL `NULL`.
     The returned blob carries the `pq_format` attribute itself, so the format is known for plain columns too,
@@ -725,7 +740,10 @@ All of these are expectations to be checked by the benchmarks.
 
 - With `altrep = TRUE, type_mapping = "legacy"`, the existing test suite and the DBItest specs pass unchanged,
   and every built-in type gives values and classes identical to `altrep = FALSE` (`expect_identical()`).
-  This is the claim of identity; it does not extend to the new type mapping.
+  This is the claim of identity; it does not extend to the new type mapping,
+  and it compares runs in the same result format:
+  until phase 2b, against `altrep = FALSE` with binary turned off by #667's connection argument (ALTREP results are text then);
+  from phase 2b, in both formats, text against text and binary against binary.
 - With `type_mapping = "v2"`, the DBItest specs pass, and the type tests check exactly the differences listed in
   "Expected differences between the type mappings".
 - New tests in `tests/testthat/test-altrep.R`:
@@ -740,7 +758,8 @@ All of these are expectations to be checked by the benchmarks.
     also under `options(warn = 2)`; with `"legacy"`, there are none, as today;
   - `anyNA()` is `TRUE` for a column holding `'NaN'::float8`, for `bigint = "integer"` overflow, and for SQL `NULL`,
     and `FALSE` for a column without any of them;
-  - `int4` -2147483648 gives `NA` with `anyNA()` true, and `oid` 2147483648 gives `NA` with the legacy mapping
+  - `int4` -2147483648 gives `NA` with `anyNA()` true; `oid` 2147483648 gives, with the legacy mapping,
+    what `atoi()` gives on the platform (`NA` on Linux and macOS, 2147483647 on Windows),
     and 2147483648 (double) with the new one, in both `altrep` modes where applicable;
   - parameter groups with `dbBind()`, multi-statement `immediate = TRUE`;
   - `dbBind()` with several groups on a query whose result uses a type created after `dbConnect()`,
@@ -749,11 +768,12 @@ All of these are expectations to be checked by the benchmarks.
   - a type miss inside an aborted transaction leaves the column unresolved and does not fail;
   - interrupts during the drain (`test-checkInterrupts.R` extended) leave no live chunk after `gc()`;
   - the same queries in text and binary results give identical values,
+    except for the accepted differences listed in binary-transport.md under "Behavior changes users would see" (#667),
     and `pq_raw()` of a `bytea` column gives `\x` hex text or raw bytes depending on the result format;
   - `pq_text()` of `numeric` returns the captured digits, and `pq_as_integer64()` returns exact `int8` values in both formats;
   - binary `timetz` formats like the server's text;
-  - from phase 5, an execution type that differs from the description gives a blob with `pq_format = "binary"` in v2
-    and the documented error in the legacy mapping;
+  - an execution type that differs from the description gives the documented error in the legacy mapping (from phase 5)
+    and a blob with `pq_format = "binary"` in v2 (from phase 6);
   - legacy `money` warnings are identical to today's;
   - the regressions from #509, #455, #444, and #526.
 - Chunked rows mode and single-row mode produce identical results, tested where libpq ≥ 17 is available in CI.
@@ -796,7 +816,7 @@ Later phases add new files instead of editing these where possible.
     and connections with `altrep = TRUE` force text results (see "Row sink").
   - The chunk owner with R-owned blocks in both layouts (dense for fixed-width columns decoded at copy, offsets otherwise),
     the ALTREP sink, the view, and the integer, real, and logical classes
-    for `int2`, `int4`, `oid`, `int8`, `float4`, `float8`, `numeric`, `bool`, and legacy `money` and `timetz`;
+    for `int2`, `int4`, `oid`, `int8`, `float4`, `float8`, `numeric`, `bool`, and legacy `money`;
     all other columns are materialized eagerly from the chunk at freeze time with the phase 1 decoders.
   - The `altrep` switch (with `type_mapping = "legacy"` only), `bigint` handled in C++
     (`int8` decoded to `int64` and converted to double, integer, or `integer64`), copy-time `No_NA` and decoder-failure counts.
@@ -810,14 +830,17 @@ Later phases add new files instead of editing these where possible.
     (with the `PQgetlength()` check), stores binary variable-width cells (raw `bytea`) in the offsets layout,
     decodes binary `numeric` in `append()` into its dense double (keeping the captured bytes),
     and converts per element with a byte swap.
-  - Its own tests: every type identical between text and binary results, in both mappings, including the `NA` rules.
+  - Its own tests: every type identical between text and binary results, in both mappings, including the `NA` rules,
+    except for the accepted differences in binary-transport.md's "Behavior changes users would see" (#667).
   - Touches `src/PqChunk.cpp/.h`, `src/PqAltrep.cpp`, `src/PqAltrepSink.cpp/.h`.
 - Phase 3: strings.
   - The string class with lazy, per-instance fill; text-like types and `bigint = "character"` (formatted from `int64`).
   - Touches `src/PqAltrep.cpp/.h`, `src/PqAltrepSink.cpp`.
 - Phase 4: dates and times.
-  - `date`, `time`, `timestamptz` lazy with classes and `tzone` set in C++; `timestamp` lazy, with R post-processing kept.
-  - Dense binary `date`, `time`, `timestamp`, `timestamptz` columns convert per element from the 2000-01-01 epoch;
+  - `date`, `time`, legacy `timetz` (seconds, offset dropped), `timestamptz` lazy with classes and `tzone` set in C++;
+    `timestamp` lazy, with R post-processing kept.
+  - Dense binary `date`, `time`, `timestamp`, `timestamptz` columns convert per element from the 2000-01-01 epoch,
+    and binary legacy `timetz` (12 bytes) drops the offset and converts its microseconds to seconds;
     text results are decoded at copy (phase 2).
     If phase 2b lands before phase 4, phase 4 implements the binary conversion; otherwise phase 2b does.
   - Touches `src/PqAltrep.cpp`, `src/PqAltrepSink.cpp`, `R/PqResult.R`.
@@ -828,7 +851,8 @@ Later phases add new files instead of editing these where possible.
   - Touches `src/DbConnection.cpp/.h`, `src/connection.cpp`, `src/PqResultImpl.cpp/.h` (cache, prepare, and `fetch_into()`),
     `R/dbConnect_PqDriver.R`, `R/PqResult.R`, `R/dbColumnInfo_PqResult.R`, `NEWS.md`.
   - The legacy error for a binary-result column whose execution type differs from its description and has no binary decoder,
-    with its own message (see "Text versus binary format"), tested in both `altrep` modes.
+    with its own message (see "Text versus binary format"),
+    tested in both `altrep` modes if open question 13 is answered yes, otherwise with `altrep = TRUE` only.
 - Phase 6: the new type mapping and exciting types.
   - `type_mapping = "v2"`; `bytea` and unknown types as lazy lists on R ≥ 4.3.0;
     `oid` as double; the binary-to-text formatter for `timetz` with `pq_timetz`;
@@ -947,7 +971,8 @@ Each question lists the alternatives, the recommended one first, and says where 
      resolved or not; resolution only adds `pq_<typname>` and `pq_<kind>`.
      Domains are not affected, because the server reports their base type.
      These types have no binary decoder, so their results are text (#667) and their captured bytes are text,
-     with one exception: from phase 5, in v2, a column of a binary result whose execution type differs from its description
+     with one exception (the legacy error from phase 5, the v2 blob from phase 6):
+     in v2, a column of a binary result whose execution type differs from its description
      and has no binary decoder is stored as a blob with `pq_format = "binary"`, whatever its OID.
      This departs from the request in that unknown user-defined types are character, not blobs;
      blobs remain for `bytea` and for built-in types without a mapping.
@@ -976,7 +1001,7 @@ Each question lists the alternatives, the recommended one first, and says where 
     - (recommended) `blob::blob` with the `pq_vctr` classes in front, since blob is already imported,
       prints well, and works with vctrs.
       The blob holds the bytes as captured; because unknown types force a text result (#667), these are text bytes,
-      except for the v2 fallback of phase 5 (an execution type without a binary decoder in a binary result),
+      except for the v2 blob from phase 6 (an execution type without a binary decoder in a binary result),
       which holds binary bytes; the `pq_format` attribute tells them apart.
     - A plain list of raw vectors with only the `pq_vctr` classes, which avoids depending on blob's internals for ALTREP lists.
     - Character storage of the text output for unknown types, as today; this departs from the request.
@@ -994,7 +1019,8 @@ Each question lists the alternatives, the recommended one first, and says where 
       There is one parse per cell, `No_NA` is accurate, decoder failures and range warnings come from `dbFetch()`,
       and the memory figures of text results are close to those of binary results
       (the same for `int4`, `int8`, `float8`, `time`, and the timestamps;
-      larger for `bool`, `int2`, `float4`, and `date`, which are stored at R's width).
+      larger for `bool`, `int2`, `float4`, `date`, and v2 `oid`, which are stored at R's width;
+      smaller for legacy `timetz`, 8 bytes in text against 12 in binary).
       The text bytes are kept only where the exactness of `pq_text()` needs them (`numeric`).
       This departs from "holds whatever libpq returns" in that these text cells are held decoded,
       and parsing is not deferred for them; the creation of R objects still is.
