@@ -79,7 +79,10 @@ fetches and clears for you.</p>
 <dt id="arg-params">params<a class="anchor" aria-label="anchor" href="#arg-params"></a></dt>
 <dd><p>A list of query parameters to be substituted into a parameterised query.
 Query parameters are sent as strings, and the correct type is imputed by PostgreSQL.
-If this fails, you can manually cast the parameter with e.g. <code>"$1::bigint"</code>.</p></dd>
+If this fails, you can manually cast the parameter with e.g. <code>"$1::bigint"</code>.
+Parameters are matched to the placeholders <code>$1</code>, <code>$2</code>, ... by position,
+so they must be unnamed, as must the columns of a stream
+passed to <code><a href="https://dbi.r-dbi.org/reference/dbBind.html" class="external-link">DBI::dbBindArrow()</a></code>.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
