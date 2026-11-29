@@ -45,9 +45,10 @@ each only if it holds a socket file for the port,
 These extra attempts use \code{connect_timeout = 5}
 unless \code{connect_timeout} or \code{PGCONNECT_TIMEOUT} is set.
 A server that answers with an error, such as a failed authentication
-or a missing database, ends the search,
-The attempts run with \code{LANGUAGE=en},
-so that libpq's messages can be told apart.
+or a missing database, ends the search.
+The attempts run with \code{LANGUAGE=en}, on a best-effort basis,
+so that libpq's messages can be told apart;
+a message that is still translated means no fallback.
 
 Other PostgreSQL clients, such as sqlx for Rust and pgx for Go,
 look for the local server in the same places.

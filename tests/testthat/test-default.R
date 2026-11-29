@@ -123,7 +123,11 @@ test_that("NULL arguments other than the host reach dbConnect()", {
 test_that("postgresDefault(timezone = NULL) keeps the server's time zone", {
   con <- postgresDefault(timezone = NULL)
   on.exit(dbDisconnect(con))
-  server_tz <- dbGetQuery(con, "SHOW timezone")[[1]]
+  # The database default, unaffected by any SET TIMEZONE
+  server_tz <- dbGetQuery(
+    con,
+    "SELECT reset_val FROM pg_settings WHERE name = 'TimeZone'"
+  )[[1]]
   expect_identical(con@timezone, server_tz)
 })
 
