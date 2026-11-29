@@ -84,13 +84,17 @@ jobs:
           POSTGRES_PASSWORD: password
           POSTGRES_DB: postgres
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
 
+    # `nosuggests` keeps the server out of reach, like CRAN's noSuggests check:
+    # with a server and only the hard dependencies on the library path, the
+    # `postgresWaitForNotify()` example fails on `library(callr)` and
+    # re-building the work-queue vignette hung for 40 minutes (#678).
     env:
-      PGHOST: postgres
+      PGHOST: ${{ matrix.config.label != 'nosuggests' && 'postgres' || '' }}
       PGPORT: 5432
       PGUSER: postgres
       PGPASSWORD: password
