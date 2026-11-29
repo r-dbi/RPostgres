@@ -73,6 +73,29 @@ jobs:
     container:
       image: ${{ matrix.config.container }}
 
+    # A PostgreSQL server for the tests and examples, which connect to the default database
+    # through libpq's environment variables, see `postgresHasDefault()`.
+    # A stopgap for the checks of RPostgres (#678), to be aligned with cynkratemplate later.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: password
+      PGDATABASE: postgres
+
     steps:
       - uses: cynkra/cynkratemplate/.github/actions/rhub-check@main
         with:
@@ -92,6 +115,19 @@ jobs:
         config: ${{ fromJson(needs.setup.outputs.platforms) }}
 
     steps:
+      # A PostgreSQL server on the virtual machine, as in the `rcc` workflow's
+      # `custom/after-install` hook: 17 is the one version ankane/setup-postgres
+      # offers on every runner image. libpq's defaults, the runner's user and a
+      # database of that name, then reach it.
+      - uses: ankane/setup-postgres@v1
+        with:
+          postgres-version: 17
+
+      - name: Create the default database
+        run: |
+          createdb "${USER:-${USERNAME}}"
+        shell: bash
+
       - uses: cynkra/cynkratemplate/.github/actions/rhub-check@main
         with:
           job-config: ${{ matrix.config.job-config }}

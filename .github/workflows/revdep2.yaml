@@ -641,6 +641,30 @@ jobs:
       # step outlives it, and Actions reaps it with the job. `RESOURCE_LOG` also
       # puts the series in the shard artifact, for the jobs that do reach their
       # upload.
+      # A PostgreSQL server for the reverse dependencies whose tests and
+      # examples use one when it is there, as in the `rcc` workflow's
+      # `custom/after-install` hook; after the system tools, see
+      # https://github.com/ankane/setup-mariadb/issues/2. A stopgap for
+      # RPostgres (#678), to be aligned with cynkratemplate later. The PG*
+      # variables name the server for packages that read them rather than
+      # relying on libpq's defaults; both checks of a pair see the same server.
+      - uses: ankane/setup-postgres@v1
+        with:
+          postgres-version: 17
+
+      - name: Create the default database and point libpq at it
+        run: |
+          createdb "${USER}"
+          {
+            echo "PGHOST=localhost"
+            echo "PGPORT=5432"
+            echo "PGUSER=${USER}"
+            echo "PGDATABASE=${USER}"
+          } >> "${GITHUB_ENV}"
+          PGHOST=localhost PGPORT=5432 PGUSER="${USER}" PGDATABASE="${USER}" \
+            psql -c "SELECT version()"
+        shell: bash
+
       - name: Start the resource sampler
         run: |
           watch="${REVDEP2_DIR}/watch-resources.sh"
