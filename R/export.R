@@ -7,10 +7,16 @@
 #' @exportMethod dbAppendTable
 NULL
 
+#' @exportMethod dbAppendTableArrow
+NULL
+
 #' @exportMethod dbBegin
 NULL
 
 #' @exportMethod dbBind
+NULL
+
+#' @exportMethod dbBindArrow
 NULL
 
 #' @exportMethod dbCanConnect
@@ -31,6 +37,9 @@ NULL
 #' @exportMethod dbCreateTable
 NULL
 
+#' @exportMethod dbCreateTableArrow
+NULL
+
 #' @exportMethod dbDataType
 NULL
 
@@ -49,10 +58,19 @@ NULL
 #' @exportMethod dbFetch
 NULL
 
+#' @exportMethod dbFetchArrow
+NULL
+
+#' @exportMethod dbFetchArrowChunk
+NULL
+
 #' @exportMethod dbGetInfo
 NULL
 
 #' @exportMethod dbGetQuery
+NULL
+
+#' @exportMethod dbGetQueryArrow
 NULL
 
 #' @exportMethod dbGetRowCount
@@ -100,6 +118,9 @@ NULL
 #' @exportMethod dbReadTable
 NULL
 
+#' @exportMethod dbReadTableArrow
+NULL
+
 #' @exportMethod dbRemoveTable
 NULL
 
@@ -107,6 +128,9 @@ NULL
 NULL
 
 #' @exportMethod dbSendQuery
+NULL
+
+#' @exportMethod dbSendQueryArrow
 NULL
 
 #' @exportMethod dbSendStatement
@@ -122,6 +146,9 @@ NULL
 NULL
 
 #' @exportMethod dbWriteTable
+NULL
+
+#' @exportMethod dbWriteTableArrow
 NULL
 
 #' @export
