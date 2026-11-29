@@ -30,7 +30,7 @@ They avoid formatting on the server and parsing on the client, and they are immu
 - Known problems of the text parsers, each with an open fix:
   - `money` text follows `lc_monetary`, so `atof()` returns 0 for `$1,234.56` (#654, fixed in #659 with a locale-aware parser).
   - `date` and `timestamp` parsers read fixed positions, so `infinity`, BC dates, and years beyond 9999 come back as garbage (#655, fixed in #660).
-  - `oid` is parsed with `atoi()` and wraps above 2^31 - 1 (reported in #632).
+  - `oid` is parsed with `atoi()`, which wraps above 2^31 - 1 on Linux and macOS and saturates at `INT_MAX` on Windows (reported in #632).
 - `dbConnect()` sets `datestyle` to `iso, mdy` because the timestamp parser depends on it (#287).
 
 ## Design
@@ -41,17 +41,17 @@ Binary is decided per execution, before it is sent, from the column description:
 
 - Prepared queries (the default) are described with `PQdescribePrepared()` before the first execution,
   so the result OIDs are known when `bind_row()` sends the execution.
-- If every result column has a binary decoder ("binary-eligible", see below), the execution requests binary results.
+- If every result column has a binary decoder for this server ("binary-eligible", see below), the execution requests binary results.
   Otherwise the whole result is requested in text format, exactly as today.
 - A statement without result columns requests text; it makes no difference.
 - `immediate = TRUE` stays text (see open question 2).
 - The decision is stored in the column cache, so every parameter group of `dbBind()` uses the same format.
-- The rule is "every OID has a binary decoder", not "every OID is known":
+- The rule is "every OID has a binary decoder for this server", not "every OID is known":
   a type that #632's new mapping knows, such as an enum with character storage, still forces text until it has a binary decoder.
 
 The fallback keeps every type without a binary decoder on its existing text path.
 A type is binary-eligible only once its binary decoder reproduces today's R value,
-or the differences are listed under "Behavior changes" and accepted (`float4`, open question 4).
+or the differences are listed under "Behavior changes" and accepted.
 Unknown and user-defined types (enums, composites, arrays, extension types such as PostGIS `geometry`) stay text
 and keep their `pq_<typname>` character columns.
 Domains need no special case: the server describes a domain column by its base type
@@ -68,8 +68,8 @@ The layouts follow the server's `*_send()` functions.
 - `bool`: one byte.
 - `int2`, `int4`: 2 and 4 bytes, both `DT_INT`; told apart by `PQgetlength()` or the OID.
 - `oid`: unsigned 4 bytes.
-  Today's `atoi()` wraps above 2^31 - 1 with glibc but saturates at `INT_MAX` on Windows,
-  so no single binary decoder reproduces both; `oid` is not binary-eligible until it is fixed on both paths (open question 6).
+  Today's `atoi()` wraps above 2^31 - 1 on Linux and macOS but saturates at `INT_MAX` on Windows,
+  so reproducing it needs a platform-specific decoder; `oid` is not binary-eligible until it is fixed on both paths (open question 6).
 - `int8`: 8 bytes into `integer64`.
 - `float4`, `float8`: IEEE 754, 4 or 8 bytes (see "Behavior changes" for `float4`).
 - `numeric`: `ndigits`, `weight`, `sign`, `dscale`, then base-10000 digits.
@@ -128,13 +128,19 @@ but they require the client to know each parameter's type, which today the serve
 - Redshift is based on an old PostgreSQL release and documents only a subset of the protocol.
   Whether it returns binary results for every eligible type, `numeric` in particular, is not verified (no Redshift cluster was available).
 - Other servers that speak the protocol (CockroachDB, YugabyteDB, Materialize, and others) vary in their binary support.
-- Redshift reached through `Postgres()` and the other servers report a `server_version` that is not a plain PostgreSQL version
-  (Redshift `8.0.2`, YugabyteDB `11.2-YB-...`) or one that predates the binary layouts relied on here.
+- Some of them can be recognized from their `server_version`: Redshift reports `8.0.2`, YugabyteDB `11.2-YB-...`.
+  Others, such as CockroachDB (`13.0.0`), report a plain PostgreSQL version, so a version check alone cannot exclude them,
+  and a list of product markers is open-ended.
 - A connection argument controls the format (open question 1).
-  The recommended default is binary only for servers whose `server_version` is a plain PostgreSQL version 10 or later
-  and that do not announce another product in their parameter status (such as CockroachDB's `crdb_version`, to be verified), and text otherwise;
+  The recommended default, `"auto"`, is binary only when both hold, and text otherwise:
+  - `PQserverVersion()` is at least 100000 (PostgreSQL 10), and `PQparameterStatus(conn, "server_version")` matches
+    `^[0-9]+(\.[0-9]+)?((devel|alpha|beta|rc)[0-9]*)?( \(.*\))?$`,
+    which accepts distribution builds such as `16.4 (Debian 16.4-1.pgdg120+1)` and rejects `11.2-YB-...`;
+  - the server reports no parameter that marks another product, starting with CockroachDB's `crdb_version` (to be verified).
   `Redshift()` connections always default to text.
-  The detection needs no round trip, since `PQserverVersion()` and `PQparameterStatus()` are filled at connection time.
+  The detection needs no round trip, since libpq receives both values in the `ParameterStatus` messages at connection time.
+- Decoding is driven by `PQfformat()`, so a server that ignores the binary request and sends text stays correct;
+  the remaining risk is a server that sends binary with a layout different from PostgreSQL's, which the connection argument lets users avoid.
 
 ### Behavior changes users would see
 
@@ -150,15 +156,15 @@ phase 2 adds a server version matrix.
   The binary value is the stored value; the text value is closer to what users typed (open question 4).
 - `float8` on servers before PostgreSQL 12: text output has 15 significant digits unless `extra_float_digits` is raised,
   so values lose precision today; binary is exact.
-- `date`, `timestamp`, `timestamptz`: `infinity`, BC dates, and years beyond 9999 become correct in binary,
-  independently of #660.
+- `date`, `timestamptz`: `infinity`, BC dates, and years beyond 9999 become correct in binary, independently of #660;
+  for `timestamp`, BC dates and years beyond 9999 do, and `infinity` after phase 2 (next item).
 - `timestamp` without time zone, `infinity`: binary decodes `Inf`, but `fix_timezone()` (`lubridate::force_tz()`) turns it into `NA`.
   `main`'s text path returns garbage instead, and with #660 it also ends in `NA`.
   Keeping `Inf` needs a change in `fix_timezone()`, which phase 2 makes for both paths.
 - `timestamptz` in a session time zone whose UTC offset has seconds, such as local mean time before about 1900:
   `main`'s text parser ignores the seconds of the offset, so text is off by up to 59 seconds; binary is correct, as is text with #660.
-- `timestamptz` in a session time zone with a nonzero offset: rare rounding differences of up to about 1e-12 seconds absolute
-  (one ulp of the local seconds, 7 of 1e5 values under `Asia/Kolkata`),
+- `timestamptz` in a session time zone with a nonzero offset: rare rounding differences of one ulp of the result,
+  at most 6e-8 seconds for present-day timestamps (7 of 1e5 values under `Asia/Kolkata`),
   because text adds the fraction before subtracting the offset; none in UTC, the default.
 - `bytea`: identical values, without the hex escape and unescape.
 - `timestamptz` no longer depends on the session's `TimeZone` or `DateStyle` for parsing;
@@ -209,7 +215,7 @@ Each phase is one pull request.
    the `formats` argument of the row sink's `begin()`, the connection argument,
    the server detection of open question 1, `Inf` for infinite `timestamp` values in `fix_timezone()`,
    and the differential tests that run the whole suite in both formats, including a check that the format stays constant across `dbBind()` groups,
-   on a matrix of server versions (for example 11, 13, 14, 16, 17).
+   on a matrix of server versions (at least 10, 11, 12, 14, 15, and the newest release, covering the boundaries of `float8`, `numeric` infinities, and `"char"`).
 3. Optional: binary decoders for more types (`money`, `interval`), depending on open questions 3 and 4.
 
 ## Open questions

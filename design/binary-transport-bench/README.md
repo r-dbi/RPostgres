@@ -58,7 +58,7 @@ The test suite runs in either mode with `RPOSTGRES_RESULT_FORMAT=binary Rscript 
 
 Full output: [`diff-output.txt`](diff-output.txt).
 Identical in all edge cases tested:
-bool, int2, int4, oid (incl. wrap-around above 2^31), int8, float8 (incl. denormals, ±0, NaN, ±Inf), numeric (incl. NaN, ±Inf,
+bool, int2, int4, oid (incl. wrap-around above 2^31, as on Linux), int8, float8 (incl. denormals, ±0, NaN, ±Inf), numeric (incl. NaN, ±Inf,
 `1e400` → `Inf`, `1e-400` → `0`, negative scale, 50 significant digits), text (incl. UTF-8, 10000 chars), varchar, bpchar, name,
 `"char"` (incl. NUL and high bytes, escaped as `\ooo` as `charout()` does), json, jsonb, bytea (all 256 byte values), uuid, void,
 time (incl. `24:00:00`), timetz, and date/timestamp/timestamptz between years 0001 and 9999 in UTC.
