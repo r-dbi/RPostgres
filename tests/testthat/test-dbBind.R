@@ -144,3 +144,14 @@ test_that("a list as `params` works as before", {
     data.frame(a = 1L)
   )
 })
+
+test_that("an error in `params` leaves no open result set", {
+  con <- postgresDefault()
+  on.exit(dbDisconnect(con))
+
+  expect_error(
+    dbGetQuery(con, "SELECT $1::int AS a", params = stop("boom")),
+    "boom"
+  )
+  expect_no_warning(dbGetQuery(con, "SELECT 1 AS a"))
+})

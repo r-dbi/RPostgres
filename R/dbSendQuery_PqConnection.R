@@ -18,6 +18,9 @@ dbSendQuery_PqConnection <- function(
   stopifnot(is.character(statement))
 
   statement <- enc2utf8(statement)
+  # Evaluate `params` before creating the result,
+  # so that an error there leaves no open result set behind
+  force(params)
 
   rs <- new(
     "PqResult",
