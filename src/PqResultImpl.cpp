@@ -466,10 +466,19 @@ bool PqResultImpl::step_run() {
     if (!proceed) {
       pConnPtr_->cancel_query();
       complete_ = TRUE;
-      // A failed cancel is reported before the error,
+      // A failed cancel travels with the error,
       // the entry point does not get to raise it.
-      raise_deferred_warnings();
-      cpp11::stop("Interrupted.");
+      std::string msg = "Interrupted.";
+      const std::vector<std::string> warnings = take_deferred_warnings();
+      for (size_t i = 0; i < warnings.size(); ++i) {
+        std::string w = warnings[i];
+        // libpq ends its messages with a newline.
+        while (!w.empty() && w[w.size() - 1] == '\n') {
+          w.erase(w.size() - 1);
+        }
+        msg += "\nWarning: " + w;
+      }
+      cpp11::stop("%s", msg.c_str());
     }
 
     need_cache_reset = true;

@@ -27,6 +27,12 @@ void raise_deferred_warnings() {
   }
 }
 
+std::vector<std::string> take_deferred_warnings() {
+  std::vector<std::string> warnings;
+  warnings.swap(deferred_warnings);
+  return warnings;
+}
+
 DeferredWarningsSuppressor::DeferredWarningsSuppressor() {
   ++suppress_depth;
 }

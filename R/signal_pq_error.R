@@ -67,6 +67,13 @@
 #' and `internal_position` the one into `internal_query`.
 #' See <https://www.postgresql.org/docs/current/errcodes-appendix.html> for the codes.
 #'
+#' A warning that arises while the failing call runs,
+#' such as a failed attempt to cancel the previous query,
+#' is not signaled but travels with the error,
+#' so that a warning handler or `options(warn = 2)` cannot replace the error.
+#' Such warnings are in the `warnings` field, a character vector or `NULL`,
+#' and follow the other bullets as `i Warning:` bullets.
+#'
 #' # Errors without a code
 #'
 #' An error detected by libpq rather than reported by the server,
@@ -103,12 +110,21 @@ NULL
 # `message` is that step followed by libpq's full message.
 # `fields` is a named list; any element may be NULL (absent libpq field).
 # `statement` is the SQL text the error refers to, or NULL if unknown.
+# `warnings` are the warnings queued by the failing call,
+# which the error carries instead of signaling them first,
+# so that a warning handler or `options(warn = 2)` cannot replace it.
 #
 # cpp11 evaluates this helper in the global environment,
 # so it runs detached from the caller's frames and cannot find the user-facing call.
 # The error is therefore raised with `call = NULL`,
 # and `rethrow()` around the C++ entry points fills in the call; see `R/rethrow.R`.
-signal_pq_error <- function(step, message, fields = list(), statement = NULL) {
+signal_pq_error <- function(
+  step,
+  message,
+  fields = list(),
+  statement = NULL,
+  warnings = character()
+) {
   sqlstate <- fields$sqlstate
 
   # rlang::abort() appends "rlang_error", "error", and "condition" itself.
@@ -127,6 +143,21 @@ signal_pq_error <- function(step, message, fields = list(), statement = NULL) {
     message <- paste0(step, " : ", fields$primary)
     body <- pq_error_bullets(fields, statement)
   }
+  if (length(warnings) > 0L) {
+    # libpq ends its messages with a newline.
+    warnings <- sub("\\s+$", "", warnings)
+    if (is.null(body)) {
+      message <- sub("\\s+$", "", message)
+    }
+    warning_bullets <- paste0(
+      "Warning: ",
+      gsub("\n", "\n  ", warnings, fixed = TRUE)
+    )
+    names(warning_bullets) <- rep("i", length(warnings))
+    body <- c(body, warning_bullets)
+  } else {
+    warnings <- NULL
+  }
 
   rlang::abort(
     message,
@@ -144,7 +175,8 @@ signal_pq_error <- function(step, message, fields = list(), statement = NULL) {
     table = fields$table,
     column = fields$column,
     datatype = fields$datatype,
-    constraint = fields$constraint
+    constraint = fields$constraint,
+    warnings = warnings
   )
 }
 
@@ -200,61 +232,59 @@ pq_statement_excerpt <- function(statement, position) {
     return(NULL)
   }
   pos <- suppressWarnings(as.integer(position))
-  chars <- strsplit(statement, "", fixed = TRUE)[[1]]
-  if (is.na(pos) || pos < 1L || pos > length(chars) + 1L) {
+  n <- nchar(statement)
+  if (is.na(pos) || is.na(n) || pos < 1L || pos > n + 1L) {
     return(NULL)
   }
 
   # "\r\n", "\r" and "\n" each end a line.
-  is_break <- chars %in% c("\r", "\n")
-  counts <- is_break & !(chars == "\r" & c(chars[-1L], "") == "\n")
-  before <- seq_len(pos - 1L)
-  line_no <- sum(counts[before]) + 1L
-  start <- max(c(0L, which(is_break[before]))) + 1L
-  after <- which(is_break & seq_along(chars) >= pos)
-  end <- if (length(after) > 0L) after[[1L]] - 1L else length(chars)
+  breaks <- gregexpr("\r\n|\r|\n", statement)[[1L]]
+  ends <- breaks + attr(breaks, "match.length") - 1L
+  if (breaks[[1L]] < 0L) {
+    breaks <- ends <- integer()
+  }
+  # A position on a line break belongs to the line that it ends.
+  before <- ends < pos
+  line_no <- sum(before) + 1L
+  start <- max(c(0L, ends[before])) + 1L
+  end <- min(c(n + 1L, breaks[!before])) - 1L
 
-  line <- if (start <= end) chars[start:end] else character()
-  line[line == "\t"] <- " "
-  width <- pmax(nchar(line, type = "width"), 0L)
+  # Only the characters around the caret can be shown,
+  # each takes at least one column, except for rare zero-width ones.
+  margin <- 200L
+  from <- max(start, pos - margin)
+  to <- min(end, pos + margin)
+  chars <- strsplit(substr(statement, from, to), "", fixed = TRUE)[[1L]]
+  chars[chars == "\t"] <- " "
+  width <- pmax(nchar(chars, type = "width"), 0L)
   # The caret goes under the character at `pos`, or after the end of the line.
-  n_before <- pos - start
-  caret <- sum(width[seq_len(n_before)])
+  caret <- sum(width[seq_len(min(pos - from, length(width)))])
 
   display_size <- 60L
   min_right_cut <- 10L
-  prefix <- ""
-  suffix <- ""
-  if (sum(width) > display_size) {
-    # Cut the end first, keeping some context to the right of the caret.
-    keep <- cumsum(width) <= max(display_size, caret + min_right_cut)
-    if (!all(keep)) {
-      line <- line[keep]
-      width <- width[keep]
-      suffix <- "..."
-    }
-    # Then cut the start, if the line is still too wide.
-    drop <- 0L
-    total <- sum(width)
-    while (total > display_size) {
-      drop <- drop + 1L
-      total <- total - width[[drop]]
-    }
-    if (drop > 0L) {
-      caret <- caret - sum(width[seq_len(drop)]) + 3L
-      line <- line[-seq_len(drop)]
-      prefix <- "..."
-    }
+  # Cut the end first, keeping some context to the right of the caret.
+  keep <- cumsum(width) <= max(display_size, caret + min_right_cut)
+  cut_end <- to < end || !all(keep)
+  chars <- chars[keep]
+  width <- width[keep]
+  # Then cut the start, if the line is still too wide.
+  excess <- sum(width) - display_size
+  drop <- if (excess > 0L) which(cumsum(width) >= excess)[[1L]] else 0L
+  cut_start <- from > start || drop > 0L
+  if (drop > 0L) {
+    caret <- caret - sum(width[seq_len(drop)])
+    chars <- chars[-seq_len(drop)]
   }
 
   label <- paste0("LINE ", line_no, ": ")
+  prefix <- if (cut_start) "..." else ""
   paste0(
     label,
     prefix,
-    paste(line, collapse = ""),
-    suffix,
+    paste(chars, collapse = ""),
+    if (cut_end) "...",
     "\n",
-    strrep(" ", nchar(label) + caret),
+    strrep(" ", nchar(label) + nchar(prefix) + caret),
     "^"
   )
 }

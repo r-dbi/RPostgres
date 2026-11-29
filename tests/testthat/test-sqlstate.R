@@ -265,6 +265,66 @@ test_that("diagnostic fields are filled in", {
   expect_null(cnd$internal_position)
 })
 
+test_that("warnings queued by the failing call travel with the error", {
+  warning_text <- "PQcancel() failed: could not connect"
+
+  # A server error
+  cnd <- tryCatch(
+    signal_pq_error(
+      "Failed to prepare query",
+      "Failed to prepare query : ERROR:  boom",
+      list(sqlstate = "42P01", primary = "boom"),
+      warnings = warning_text
+    ),
+    error = function(e) e
+  )
+  expect_s3_class(cnd, "RPostgres_error_42P01")
+  expect_identical(cnd$warnings, warning_text)
+  expect_identical(
+    conditionMessage(cnd),
+    paste(
+      "Failed to prepare query : boom",
+      "i SQLSTATE: 42P01",
+      paste0("i Warning: ", warning_text),
+      sep = "\n"
+    )
+  )
+
+  # An error detected by libpq keeps its text, the warnings follow
+  cnd <- tryCatch(
+    signal_pq_error(
+      "Failed to send query",
+      "Failed to send query : server closed the connection\n",
+      warnings = c(paste0(warning_text, "\n"), "second\nline")
+    ),
+    error = function(e) e
+  )
+  expect_s3_class(cnd, "RPostgres_error")
+  expect_identical(cnd$warnings, c(warning_text, "second\nline"))
+  expect_identical(
+    conditionMessage(cnd),
+    paste(
+      "Failed to send query : server closed the connection",
+      paste0("i Warning: ", warning_text),
+      "i Warning: second",
+      "  line",
+      sep = "\n"
+    )
+  )
+
+  # No warnings, no field and no bullet
+  cnd <- tryCatch(
+    signal_pq_error(
+      "step",
+      "step : text",
+      list(sqlstate = "XX000", primary = "x")
+    ),
+    error = function(e) e
+  )
+  expect_null(cnd$warnings)
+  expect_false(grepl("Warning", conditionMessage(cnd)))
+})
+
 test_that("the statement excerpt points to the position", {
   excerpt <- function(statement, position) {
     out <- pq_statement_excerpt(statement, position)
@@ -308,6 +368,15 @@ test_that("the statement excerpt points to the position", {
     c(
       paste0("LINE 1: ...", strrep("x", 60), "..."),
       paste0(strrep(" ", 61), "^")
+    )
+  )
+  # A long statement is not split as a whole
+  huge <- paste0("SELECT ", strrep("1+", 5e5), "x")
+  expect_identical(
+    excerpt(huge, as.character(nchar(huge))),
+    c(
+      paste0("LINE 1: ...+", strrep("1+", 29), "x"),
+      paste0(strrep(" ", 70), "^")
     )
   )
   # No excerpt without a statement or for a position outside of it

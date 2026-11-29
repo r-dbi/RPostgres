@@ -295,8 +295,7 @@ void DbConnection::result_stop(
   PGconn* conn,
   const char* statement
 ) {
-  // Copied first: `statement` may belong to a result
-  // that a warning handler below frees.
+  // Copied first, before any R code runs.
   const bool has_statement = statement != NULL;
   const std::string stmt = has_statement ? statement : "";
   const std::string step = msg;
@@ -345,13 +344,9 @@ void DbConnection::result_stop(
   }
 
   // Warnings queued during this call, such as a failed PQcancel()
-  // while cleaning up the previous query, are signaled before the error,
+  // while cleaning up the previous query, travel with the error,
   // because the entry point never reaches its own raise_deferred_warnings().
-  // From here on, this function touches no C++ object state,
-  // only the local copies above and R objects:
-  // a calling handler may free the result or close the connection.
-  // The frames that the error unwinds have no destructors that touch them.
-  raise_deferred_warnings();
+  const std::vector<std::string> warnings = take_deferred_warnings();
 
   // Absent fields are stored as NULL so the R side sees a stable set of names.
   cpp11::writable::list fields(static_cast<R_xlen_t>(n_diag));
@@ -377,9 +372,24 @@ void DbConnection::result_stop(
 
   // Looked up on every call rather than cached in a static,
   // so that a reloaded namespace is honored; this only runs on errors.
+  cpp11::writable::strings warnings_sexp(
+    static_cast<R_xlen_t>(warnings.size())
+  );
+  for (size_t i = 0; i < warnings.size(); ++i) {
+    warnings_sexp[i] = cpp11::r_string(
+      cpp11::safe[Rf_mkCharCE](warnings[i].c_str(), CE_NATIVE)
+    );
+  }
+
   cpp11::function signal_pq_error =
     cpp11::package("RPostgres")["signal_pq_error"];
-  signal_pq_error(step.c_str(), message, fields, statement_sexp);
+  signal_pq_error(
+    step.c_str(),
+    message,
+    fields,
+    statement_sexp,
+    warnings_sexp
+  );
 
   // signal_pq_error() always calls stop(); this is an unreachable fallback.
   cpp11::stop("%s", full.c_str());  // # nocov

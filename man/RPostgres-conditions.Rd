@@ -66,6 +66,13 @@ They map to the corresponding \verb{PG_DIAG_*} fields of libpq's \code{PQresultE
 \code{position} is the 1-based character offset into the statement, as a string,
 and \code{internal_position} the one into \code{internal_query}.
 See \url{https://www.postgresql.org/docs/current/errcodes-appendix.html} for the codes.
+
+A warning that arises while the failing call runs,
+such as a failed attempt to cancel the previous query,
+is not signaled but travels with the error,
+so that a warning handler or \code{options(warn = 2)} cannot replace the error.
+Such warnings are in the \code{warnings} field, a character vector or \code{NULL},
+and follow the other bullets as \verb{i Warning:} bullets.
 }
 
 \section{Errors without a code}{
