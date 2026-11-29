@@ -23,7 +23,7 @@
 #' The first line of the message is the step that failed, such as "Failed to fetch row",
 #' followed by the server's primary message.
 #' Each field below that is set follows as an `i` bullet,
-#' in place of the `DETAIL:`, `HINT:` and `CONTEXT:` lines of libpq's own text:
+#' in place of the `DETAIL:`, `HINT:`, `QUERY:` and `CONTEXT:` lines of libpq's own text:
 #'
 #' ```
 #' Error in `dbSendQuery()`:
@@ -35,15 +35,36 @@
 #' i Constraint: t_pkey
 #' ```
 #'
+#' A position is followed by the line of the statement it points into
+#' and a caret under the character it points to,
+#' like the `LINE n:` excerpt of libpq's text.
+#' A line wider than 60 columns is cut around the caret.
+#' An error in a statement that the server runs on behalf of the statement sent,
+#' such as the string run by `EXECUTE` in PL/pgSQL,
+#' shows that internal statement and the excerpt for its position:
+#'
+#' ```
+#' Error in `dbSendQuery()`:
+#' ! Failed to fetch row : relation "nope" does not exist
+#' i SQLSTATE: 42P01
+#' i Internal query: SELECT * FROM nope
+#' i Internal position: 15
+#'   LINE 1: SELECT * FROM nope
+#'                         ^
+#' i Context: PL/pgSQL function inline_code_block line 1 at EXECUTE
+#' ```
+#'
 #' [conditionMessage()] returns all of these lines.
 #'
 #' # Fields
 #'
 #' The following fields are attached to the condition object,
 #' each `NULL` when libpq did not supply a value:
-#' `sqlstate`, `detail`, `hint`, `position`, `context`, `schema`, `table`, `column`, `datatype`, and `constraint`.
+#' `sqlstate`, `detail`, `hint`, `position`, `internal_query`, `internal_position`, `context`,
+#' `schema`, `table`, `column`, `datatype`, and `constraint`.
 #' They map to the corresponding `PG_DIAG_*` fields of libpq's `PQresultErrorField()`;
-#' `position` is the character offset into the statement, as a string.
+#' `position` is the 1-based character offset into the statement, as a string,
+#' and `internal_position` the one into `internal_query`.
 #' See <https://www.postgresql.org/docs/current/errcodes-appendix.html> for the codes.
 #'
 #' # Errors without a code
@@ -81,12 +102,13 @@ NULL
 # `step` names what failed, such as "Failed to fetch row".
 # `message` is that step followed by libpq's full message.
 # `fields` is a named list; any element may be NULL (absent libpq field).
+# `statement` is the SQL text the error refers to, or NULL if unknown.
 #
 # cpp11 evaluates this helper in the global environment,
 # so it runs detached from the caller's frames and cannot find the user-facing call.
 # The error is therefore raised with `call = NULL`,
 # and `rethrow()` around the C++ entry points fills in the call; see `R/rethrow.R`.
-signal_pq_error <- function(step, message, fields = list()) {
+signal_pq_error <- function(step, message, fields = list(), statement = NULL) {
   sqlstate <- fields$sqlstate
 
   # rlang::abort() appends "rlang_error", "error", and "condition" itself.
@@ -103,7 +125,7 @@ signal_pq_error <- function(step, message, fields = list()) {
   body <- NULL
   if (!is.null(sqlstate) && !is.null(fields$primary)) {
     message <- paste0(step, " : ", fields$primary)
-    body <- pq_error_bullets(fields)
+    body <- pq_error_bullets(fields, statement)
   }
 
   rlang::abort(
@@ -115,6 +137,8 @@ signal_pq_error <- function(step, message, fields = list()) {
     detail = fields$detail,
     hint = fields$hint,
     position = fields$position,
+    internal_query = fields$internal_query,
+    internal_position = fields$internal_position,
     context = fields$context,
     schema = fields$schema,
     table = fields$table,
@@ -125,12 +149,16 @@ signal_pq_error <- function(step, message, fields = list()) {
 }
 
 # One `i` bullet per diagnostic field that is set, in a fixed order.
-pq_error_bullets <- function(fields) {
+# A position is followed by the line of the statement it points into,
+# with a caret below, as in libpq's own message.
+pq_error_bullets <- function(fields, statement = NULL) {
   labels <- c(
     sqlstate = "SQLSTATE",
     detail = "Detail",
     hint = "Hint",
     position = "Position",
+    internal_query = "Internal query",
+    internal_position = "Internal position",
     context = "Context",
     schema = "Schema",
     table = "Table",
@@ -139,6 +167,11 @@ pq_error_bullets <- function(fields) {
     constraint = "Constraint"
   )
   values <- fields[names(labels)]
+  # `[<-` with a list keeps an element that is NULL, `$<-` would drop it.
+  values["position"] <- list(pq_with_excerpt(values$position, statement))
+  values["internal_position"] <- list(
+    pq_with_excerpt(values$internal_position, values$internal_query)
+  )
   set <- !vapply(values, is.null, logical(1))
   # A multi-line value, such as a context with several frames,
   # is indented under its bullet.
@@ -146,4 +179,82 @@ pq_error_bullets <- function(fields) {
   bullets <- paste0(labels[set], ": ", text)
   names(bullets) <- rep("i", length(bullets))
   bullets
+}
+
+# The position, followed by the excerpt on the lines below it, if there is one.
+pq_with_excerpt <- function(position, statement) {
+  excerpt <- pq_statement_excerpt(statement, position)
+  if (is.null(excerpt)) {
+    return(position)
+  }
+  paste0(position, "\n", excerpt)
+}
+
+# The line of `statement` that contains the 1-based character `position`,
+# prefixed with its line number, and a caret below that character,
+# as libpq prints them.
+# A line wider than 60 columns is cut around the caret, marked by "...".
+# NULL if the statement is unknown or the position does not fall into it.
+pq_statement_excerpt <- function(statement, position) {
+  if (is.null(statement) || is.null(position)) {
+    return(NULL)
+  }
+  pos <- suppressWarnings(as.integer(position))
+  chars <- strsplit(statement, "", fixed = TRUE)[[1]]
+  if (is.na(pos) || pos < 1L || pos > length(chars) + 1L) {
+    return(NULL)
+  }
+
+  # "\r\n", "\r" and "\n" each end a line.
+  is_break <- chars %in% c("\r", "\n")
+  counts <- is_break & !(chars == "\r" & c(chars[-1L], "") == "\n")
+  before <- seq_len(pos - 1L)
+  line_no <- sum(counts[before]) + 1L
+  start <- max(c(0L, which(is_break[before]))) + 1L
+  after <- which(is_break & seq_along(chars) >= pos)
+  end <- if (length(after) > 0L) after[[1L]] - 1L else length(chars)
+
+  line <- if (start <= end) chars[start:end] else character()
+  line[line == "\t"] <- " "
+  width <- pmax(nchar(line, type = "width"), 0L)
+  # The caret goes under the character at `pos`, or after the end of the line.
+  n_before <- pos - start
+  caret <- sum(width[seq_len(n_before)])
+
+  display_size <- 60L
+  min_right_cut <- 10L
+  prefix <- ""
+  suffix <- ""
+  if (sum(width) > display_size) {
+    # Cut the end first, keeping some context to the right of the caret.
+    keep <- cumsum(width) <= max(display_size, caret + min_right_cut)
+    if (!all(keep)) {
+      line <- line[keep]
+      width <- width[keep]
+      suffix <- "..."
+    }
+    # Then cut the start, if the line is still too wide.
+    drop <- 0L
+    total <- sum(width)
+    while (total > display_size) {
+      drop <- drop + 1L
+      total <- total - width[[drop]]
+    }
+    if (drop > 0L) {
+      caret <- caret - sum(width[seq_len(drop)]) + 3L
+      line <- line[-seq_len(drop)]
+      prefix <- "..."
+    }
+  }
+
+  label <- paste0("LINE ", line_no, ": ")
+  paste0(
+    label,
+    prefix,
+    paste(line, collapse = ""),
+    suffix,
+    "\n",
+    strrep(" ", nchar(label) + caret),
+    "^"
+  )
 }

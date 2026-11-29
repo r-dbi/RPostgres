@@ -7,6 +7,8 @@
       ! Failed to prepare query : relation "no_such_table_579" does not exist
       i SQLSTATE: 42P01
       i Position: 15
+        LINE 1: SELECT * FROM no_such_table_579
+                              ^
 
 ---
 
@@ -17,6 +19,8 @@
       ! Failed to prepare query : column "no_such_column" does not exist
       i SQLSTATE: 42703
       i Position: 8
+        LINE 1: SELECT no_such_column FROM pg_class
+                       ^
 
 ---
 
@@ -27,6 +31,63 @@
       ! Failed to prepare query : syntax error at or near "WHERE"
       i SQLSTATE: 42601
       i Position: 13
+        LINE 1: SELECT FROM WHERE
+                            ^
+
+---
+
+    Code
+      dbGetQuery(con, "SELECT 1,\r\n  '{x}', no_such_column\nFROM pg_class")
+    Condition
+      Error in `dbSendQuery()`:
+      ! Failed to prepare query : column "no_such_column" does not exist
+      i SQLSTATE: 42703
+      i Position: 21
+        LINE 2:   '{x}', no_such_column
+                         ^
+
+---
+
+    Code
+      dbGetQuery(con, paste("SELECT", strrep("1, ", 30), "no_such_column,", strrep(
+        "2, ", 30), "3"))
+    Condition
+      Error in `dbSendQuery()`:
+      ! Failed to prepare query : column "no_such_column" does not exist
+      i SQLSTATE: 42703
+      i Position: 99
+        LINE 1: ... 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  no_such_co...
+                                                                     ^
+
+# printed errors: statements run by the server
+
+    Code
+      dbExecute(con, "DO $$ BEGIN EXECUTE 'SELECT * FROM no_such_table_579'; END $$")
+    Condition
+      Error in `dbSendQuery()`:
+      ! Failed to fetch row : relation "no_such_table_579" does not exist
+      i SQLSTATE: 42P01
+      i Internal query: SELECT * FROM no_such_table_579
+      i Internal position: 15
+        LINE 1: SELECT * FROM no_such_table_579
+                              ^
+      i Context: PL/pgSQL function inline_code_block line 1 at EXECUTE
+
+---
+
+    Code
+      dbExecute(con,
+        "DO $$ BEGIN EXECUTE 'SELECT *\n  FROM no_such_table_579'; END $$")
+    Condition
+      Error in `dbSendQuery()`:
+      ! Failed to fetch row : relation "no_such_table_579" does not exist
+      i SQLSTATE: 42P01
+      i Internal query: SELECT *
+          FROM no_such_table_579
+      i Internal position: 17
+        LINE 2:   FROM no_such_table_579
+                       ^
+      i Context: PL/pgSQL function inline_code_block line 1 at EXECUTE
 
 # printed errors: constraint violations
 
@@ -47,7 +108,7 @@
       dbExecute(con, "INSERT INTO t579_print VALUES (2, NULL)")
     Condition
       Error in `dbSendQuery()`:
-      ! Failed to fetch row : null value in column "x" of relation "t579_print" violates not-null constraint
+      ! Failed to fetch row : null value in column "x" violates not-null constraint
       i SQLSTATE: 23502
       i Detail: Failing row contains (2, null).
       i Schema: pg_temp_N
@@ -90,6 +151,8 @@
       ! Failed to prepare query : invalid input syntax for type integer: "abc"
       i SQLSTATE: 22P02
       i Position: 8
+        LINE 1: SELECT 'abc'::int
+                       ^
 
 ---
 

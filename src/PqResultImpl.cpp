@@ -466,6 +466,9 @@ bool PqResultImpl::step_run() {
     if (!proceed) {
       pConnPtr_->cancel_query();
       complete_ = TRUE;
+      // A failed cancel is reported before the error,
+      // the entry point does not get to raise it.
+      raise_deferred_warnings();
       cpp11::stop("Interrupted.");
     }
 
@@ -540,7 +543,7 @@ void PqResultImpl::conn_stop(const char* msg) const {
 }
 
 void PqResultImpl::result_stop(PGresult* res, const char* msg) const {
-  DbConnection::result_stop(res, msg, pConn_);
+  DbConnection::result_stop(res, msg, pConn_, sql_.c_str());
 }
 
 void PqResultImpl::bind() {

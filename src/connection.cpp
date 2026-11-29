@@ -115,6 +115,8 @@ void connection_export_lo_to_file(
 
 [[cpp11::register]]
 void connection_copy_data(DbConnection* con, std::string sql, cpp11::list df) {
+  // A server error signals the queued warnings, drop those of earlier calls.
+  clear_deferred_warnings();
   return con->copy_data(sql, df);
 }
 

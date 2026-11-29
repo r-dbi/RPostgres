@@ -9,6 +9,8 @@
 // which may clear the result or close the connection under our feet.
 // The entry points in result.cpp and connection.cpp signal the queued warnings
 // after the C++ work is done, just before returning to R.
+// An error raised by DbConnection::result_stop() signals them before the error,
+// once it has copied what it needs, since the entry point does not get to.
 // Modeled after r-dbi/RMariaDB#632.
 void defer_warning(const std::string& msg);
 
