@@ -16,8 +16,11 @@
 # only the `call` changes.
 #
 # `rethrow()` wraps the cpp11 entry points that can raise an `RPostgres_error`.
+#
+# Base `withCallingHandlers()` rather than `rlang::try_fetch()`:
+# it runs on every `dbFetch()`, and costs about 2 instead of 12 microseconds.
 rethrow <- function(expr, call = dbi_call(parent.frame())) {
-  rlang::try_fetch(
+  withCallingHandlers(
     expr,
     RPostgres_error = function(cnd) {
       cnd$call <- call
