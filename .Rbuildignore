@@ -32,3 +32,4 @@
 ^\.clang-format$
 ^\.ccache$
 ^\.clang-format-ignore$
+^design$

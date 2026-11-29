@@ -1,0 +1,76 @@
+== Edge value differences (text vs binary)
+ type        timezone         input                             text                                                     binary                                                   all_equal                                             
+ float4      UTC              0.1                               0.10000000000000001                                      0.10000000149011612                                      TRUE                                                  
+ float4      UTC              0.3                               0.29999999999999999                                      0.30000001192092896                                      FALSE Mean relative difference: 3.973643e-08          
+ float4      UTC              '1e-45'                           9.9999999999999998e-46                                   1.4012984643248171e-45                                   TRUE                                                  
+ float4      UTC              '1.17549435e-38'                  1.1754944000000001e-38                                   1.1754943508222875e-38                                   TRUE                                                  
+ float4      UTC              '3.4028235e38'                    3.4028234999999999e+38                                   3.4028234663852886e+38                                   TRUE                                                  
+ date        UTC              '0001-12-31 BC'                   -718798                                                  -719163                                                  FALSE Mean relative difference: 0.0005077922          
+ date        UTC              '4713-01-01 BC'                   1001860                                                  -2440550                                                 FALSE Mean relative difference: 3.436019              
+ date        UTC              '10000-01-01'                     -355264                                                  2932897                                                  FALSE Mean relative difference: 9.255542              
+ date        UTC              '5874897-12-31'                   1428853                                                  2145042905                                               FALSE Mean relative difference: 1500.234              
+ date        UTC              'infinity'                        22600860                                                 Inf                                                      FALSE Mean relative difference: Inf                   
+ date        UTC              '-infinity'                       534165                                                   -Inf                                                     FALSE Mean relative difference: Inf                   
+ timestamp   UTC              '0001-12-31 23:59:59 BC'          1-12-31 23:59:59.000000 UTC [-62104060801]               0-12-31 23:59:59.000000 UTC [-62135596801]               FALSE Mean absolute difference: 31536000              
+ timestamp   UTC              '4713-01-01 00:00:00 BC'          4713-01-01 00:00:00.000000 UTC [86560704000]             -4712-01-01 00:00:00.000000 UTC [-210863520000]          FALSE Mean absolute difference: 297424224000          
+ timestamp   UTC              '10000-01-01 00:00:00'            997-04-20 09:40:00.000000 UTC [-30695379600]             10000-01-01 00:00:00.000000 UTC [253402300800]           FALSE Mean absolute difference: 284097680400          
+ timestamp   UTC              '294276-12-31 23:59:59.999999'    2946-09-23 18:40:09.000000 UTC [30822576009]             294277-01-01 00:00:00.000000 UTC [9224318016000]         FALSE Mean absolute difference: 9.193495e+12          
+ timestamp   UTC              'infinity'                        63849-01-14 17:56:00.000000 UTC [1952713850160]          NA [NA]                                                  FALSE 'is.NA' value mismatch: 1 in current 0 in target
+ timestamp   UTC              '-infinity'                       3432-06-29 18:40:09.000000 UTC [46151836809]             NA [NA]                                                  FALSE 'is.NA' value mismatch: 1 in current 0 in target
+ timestamptz UTC              '0001-12-31 23:59:59+00 BC'       1-12-31 23:59:59.000000 UTC [-62104060801]               0-12-31 23:59:59.000000 UTC [-62135596801]               FALSE Mean absolute difference: 31536000              
+ timestamptz UTC              '10000-01-01 00:00:00+00'         997-04-20 09:40:00.000000 UTC [-30695379600]             10000-01-01 00:00:00.000000 UTC [253402300800]           FALSE Mean absolute difference: 284097680400          
+ timestamptz UTC              '294276-12-31 23:59:59.999999+00' 2946-09-23 18:40:09.000000 UTC [30822576009]             294277-01-01 00:00:00.000000 UTC [9224318016000]         FALSE Mean absolute difference: 9.193495e+12          
+ timestamptz UTC              'infinity'                        63849-01-14 18:40:09.000000 UTC [1952713852809]          Inf [Inf]                                                FALSE Mean absolute difference: Inf                   
+ timestamptz UTC              '-infinity'                       3432-06-29 18:40:09.000000 UTC [46151836809]             -Inf [-Inf]                                              FALSE Mean absolute difference: Inf                   
+ timestamptz America/New_York '1969-12-31 23:59:59.999999+00'   1969-12-31 23:59:59.999998 UTC [-1.0000003385357559e-06] 1969-12-31 23:59:59.999999 UTC [-9.9999999747524271e-07] TRUE                                                  
+ timestamptz America/New_York '1850-06-01 00:00:00+00'          1850-05-31 23:59:58.000000 UTC [-3773779202]             1850-06-01 00:00:00.000000 UTC [-3773779200]             FALSE Mean absolute difference: 2                     
+ timestamptz America/New_York '0001-01-01 00:00:00+00'          1-12-31 23:59:58.000000 UTC [-62104060802]               1-01-01 00:00:00.000000 UTC [-62135596800]               FALSE Mean absolute difference: 31535998              
+ timestamptz America/New_York '0001-12-31 23:59:59+00 BC'       1-12-31 23:59:57.000000 UTC [-62104060803]               0-12-31 23:59:59.000000 UTC [-62135596801]               FALSE Mean absolute difference: 31535998              
+ timestamptz America/New_York '294276-12-31 23:59:59.999999+00' 2946-09-23 19:30:09.000000 UTC [30822579009]             294277-01-01 00:00:00.000000 UTC [9224318016000]         FALSE Mean absolute difference: 9.193495e+12          
+ timestamptz America/New_York 'infinity'                        63849-01-14 19:30:09.000000 UTC [1952713855809]          Inf [Inf]                                                FALSE Mean absolute difference: Inf                   
+ timestamptz America/New_York '-infinity'                       3432-06-29 19:30:09.000000 UTC [46151839809]             -Inf [-Inf]                                              FALSE Mean absolute difference: Inf                   
+ timestamptz Asia/Kolkata     '1969-12-31 23:59:59.999999+00'   1969-12-31 23:59:59.999998 UTC [-1.0000003385357559e-06] 1969-12-31 23:59:59.999999 UTC [-9.9999999747524271e-07] TRUE                                                  
+ timestamptz Asia/Kolkata     '1900-01-01 12:00:00.5+00'        1900-01-01 12:00:10.500000 UTC [-2208945589.5]           1900-01-01 12:00:00.500000 UTC [-2208945599.5]           FALSE Mean absolute difference: 10                    
+ timestamptz Asia/Kolkata     '1850-06-01 00:00:00+00'          1850-06-01 00:00:28.000000 UTC [-3773779172]             1850-06-01 00:00:00.000000 UTC [-3773779200]             FALSE Mean absolute difference: 28                    
+ timestamptz Asia/Kolkata     '0001-01-01 00:00:00+00'          1-01-01 00:00:28.000000 UTC [-62135596772]               1-01-01 00:00:00.000000 UTC [-62135596800]               FALSE Mean absolute difference: 28                    
+ timestamptz Asia/Kolkata     '0001-12-31 23:59:59+00 BC'       1-01-01 00:00:27.000000 UTC [-62135596773]               0-12-31 23:59:59.000000 UTC [-62135596801]               FALSE Mean absolute difference: 28                    
+ timestamptz Asia/Kolkata     '9999-12-31 23:59:59.999999+00'   997-04-20 09:42:00.000000 UTC [-30695379480]             10000-01-01 00:00:00.000000 UTC [253402300800]           FALSE Mean absolute difference: 284097680280          
+ timestamptz Asia/Kolkata     '10000-01-01 00:00:00+00'         997-04-20 09:43:00.000000 UTC [-30695379420]             10000-01-01 00:00:00.000000 UTC [253402300800]           FALSE Mean absolute difference: 284097680220          
+ timestamptz Asia/Kolkata     '294276-12-31 23:59:59.999999+00' 2947-07-16 19:00:09.000000 UTC [30848151609]             294277-01-01 00:00:00.000000 UTC [9224318016000]         FALSE Mean absolute difference: 9.19347e+12           
+ timestamptz Asia/Kolkata     'infinity'                        63849-01-14 19:00:09.000000 UTC [1952713854009]          Inf [Inf]                                                FALSE Mean absolute difference: Inf                   
+ timestamptz Asia/Kolkata     '-infinity'                       3432-06-29 19:00:09.000000 UTC [46151838009]             -Inf [-Inf]                                              FALSE Mean absolute difference: Inf                   
+ timestamptz America/St_Johns '1969-12-31 23:59:59.999999+00'   1969-12-31 23:59:59.999998 UTC [-1.0000003385357559e-06] 1969-12-31 23:59:59.999999 UTC [-9.9999999747524271e-07] TRUE                                                  
+ timestamptz America/St_Johns '1900-01-01 12:00:00.5+00'        1900-01-01 11:59:08.500000 UTC [-2208945651.5]           1900-01-01 12:00:00.500000 UTC [-2208945599.5]           FALSE Mean absolute difference: 52                    
+ timestamptz America/St_Johns '1850-06-01 00:00:00+00'          1850-05-31 23:59:08.000000 UTC [-3773779252]             1850-06-01 00:00:00.000000 UTC [-3773779200]             FALSE Mean absolute difference: 52                    
+ timestamptz America/St_Johns '0001-01-01 00:00:00+00'          1-12-31 23:59:08.000000 UTC [-62104060852]               1-01-01 00:00:00.000000 UTC [-62135596800]               FALSE Mean absolute difference: 31535948              
+ timestamptz America/St_Johns '0001-12-31 23:59:59+00 BC'       1-12-31 23:59:07.000000 UTC [-62104060853]               0-12-31 23:59:59.000000 UTC [-62135596801]               FALSE Mean absolute difference: 31535948              
+ timestamptz America/St_Johns '294276-12-31 23:59:59.999999+00' 2946-09-23 18:10:09.000000 UTC [30822574209]             294277-01-01 00:00:00.000000 UTC [9224318016000]         FALSE Mean absolute difference: 9.193495e+12          
+ timestamptz America/St_Johns 'infinity'                        63849-01-14 18:10:09.000000 UTC [1952713851009]          Inf [Inf]                                                FALSE Mean absolute difference: Inf                   
+ timestamptz America/St_Johns '-infinity'                       3432-06-29 18:10:09.000000 UTC [46151835009]             -Inf [-Inf]                                              FALSE Mean absolute difference: Inf                   
+ timestamptz Europe/Amsterdam '1969-12-31 23:59:59.999999+00'   1969-12-31 23:59:59.999999 UTC [-9.9999988378840499e-07] 1969-12-31 23:59:59.999999 UTC [-9.9999999747524271e-07] TRUE                                                  
+ timestamptz Europe/Amsterdam '1900-01-01 12:00:00.5+00'        1900-01-01 12:00:32.500000 UTC [-2208945567.5]           1900-01-01 12:00:00.500000 UTC [-2208945599.5]           FALSE Mean absolute difference: 32                    
+ timestamptz Europe/Amsterdam '1850-06-01 00:00:00+00'          1850-06-01 00:00:32.000000 UTC [-3773779168]             1850-06-01 00:00:00.000000 UTC [-3773779200]             FALSE Mean absolute difference: 32                    
+ timestamptz Europe/Amsterdam '0001-01-01 00:00:00+00'          1-01-01 00:00:32.000000 UTC [-62135596768]               1-01-01 00:00:00.000000 UTC [-62135596800]               FALSE Mean absolute difference: 32                    
+ timestamptz Europe/Amsterdam '0001-12-31 23:59:59+00 BC'       1-01-01 00:00:31.000000 UTC [-62135596769]               0-12-31 23:59:59.000000 UTC [-62135596801]               FALSE Mean absolute difference: 32                    
+ timestamptz Europe/Amsterdam '9999-12-31 23:59:59.999999+00'   997-04-20 09:45:00.000000 UTC [-30695379300]             10000-01-01 00:00:00.000000 UTC [253402300800]           FALSE Mean absolute difference: 284097680100          
+ timestamptz Europe/Amsterdam '10000-01-01 00:00:00+00'         997-04-20 09:40:00.000000 UTC [-30695379600]             10000-01-01 00:00:00.000000 UTC [253402300800]           FALSE Mean absolute difference: 284097680400          
+ timestamptz Europe/Amsterdam '294276-12-31 23:59:59.999999+00' 2947-07-16 18:10:09.000000 UTC [30848148609]             294277-01-01 00:00:00.000000 UTC [9224318016000]         FALSE Mean absolute difference: 9.19347e+12           
+ timestamptz Europe/Amsterdam 'infinity'                        63849-01-14 18:10:09.000000 UTC [1952713851009]          Inf [Inf]                                                FALSE Mean absolute difference: Inf                   
+ timestamptz Europe/Amsterdam '-infinity'                       3432-06-29 18:10:09.000000 UTC [46151835009]             -Inf [-Inf]                                              FALSE Mean absolute difference: Inf                   
+
+== Random sample differences
+        type         timezone      n n_diff n_diff_abs_gt_1e_3 max_abs_diff max_rel_diff
+      float8              UTC 100000      0                  0 0.000000e+00 0.000000e+00
+      float4              UTC 100000  90226              13627 4.880000e+02 5.922404e-08
+     numeric              UTC 100000      0                  0 0.000000e+00 0.000000e+00
+ timestamptz              UTC 100000      0                  0 0.000000e+00 0.000000e+00
+ timestamptz     Asia/Kolkata 100000      7                  0 5.960464e-08 2.220316e-16
+ timestamptz America/St_Johns 100000  22809              22802 5.200000e+01 4.740362e-08
+
+== numeric: direct double accumulation vs strtod() (random numeric, 1e5 values)
+                      n n_diff_direct_vs_strtod            max_rel_diff 
+           1.000000e+05            4.811000e+03            3.980938e-16 
+
+== numeric(12,2): direct vs strtod(), strtod() vs text (1e5 values)
+n_diff_direct_vs_strtod   n_diff_strtod_vs_text 
+                      0                       0 
