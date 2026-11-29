@@ -17,6 +17,52 @@ Compared to RPostgreSQL, it:
 
 - A simplified build process that relies on system libpq.
 
+## Goals and non-goals
+
+RPostgres aims to:
+
+- implement the [DBI
+  specification](https://dbi.r-dbi.org/articles/spec.html) for
+  PostgreSQL, and to keep proving it by running the `DBItest` suite as
+  part of its own tests
+- support parameterised queries through
+  [`dbSendQuery()`](https://dbi.r-dbi.org/reference/dbSendQuery.html)
+  and [`dbBind()`](https://dbi.r-dbi.org/reference/dbBind.html), so that
+  values never have to be pasted into the SQL string
+- map PostgreSQL types to the R types that fit them best: 64-bit
+  integers as
+  [`bit64::integer64`](https://bit64.r-lib.org/reference/bit64-package.html)
+  by default, `bytea` via `blob`, and date-time columns with an explicit
+  time zone
+- reach the PostgreSQL features that DBI has no generic for, such as
+  `LISTEN`/`NOTIFY` through
+  [`postgresWaitForNotify()`](https://rpostgres.r-dbi.org/dev/reference/postgresWaitForNotify.md)
+  and large objects through
+  [`postgresImportLargeObject()`](https://rpostgres.r-dbi.org/dev/reference/postgresImportLargeObject.md)
+- serve AWS Redshift clusters through
+  [`Redshift()`](https://rpostgres.r-dbi.org/dev/reference/Redshift.md),
+  with the behavior of individual methods adjusted where that cluster
+  differs
+
+It is explicitly not trying to:
+
+- define what the database interface looks like: the generics, their
+  semantics and the specification belong to DBI; this package supplies
+  the PostgreSQL implementation
+- translate R code into SQL: queries are handed to
+  [`dbSendQuery()`](https://dbi.r-dbi.org/reference/dbSendQuery.html)
+  and friends as SQL strings
+- bundle a client library: no `libpq` source ships with the package; the
+  build links the one the platform provides and downloads a prebuilt
+  binary where that one is missing or unsuitable
+- reproduce the full driver/connection/result generality the original
+  DBI design imagined: a driver has no real state and a PostgreSQL
+  connection can only have one result set, so the driver class is an
+  empty class used only for method dispatch, and a new query on a
+  connection cancels any result set still open on it
+- offer the whole specification on Redshift, where BLOBs are not
+  supported
+
 ## Installation
 
 ``` r
@@ -24,7 +70,7 @@ Compared to RPostgreSQL, it:
 # Install the latest RPostgres release from CRAN:
 install.packages("RPostgres")
 
-# Or the the development version from GitHub:
+# Or the development version from GitHub:
 # install.packages("pak")
 pak::pak("r-dbi/RPostgres")
 ```
@@ -91,9 +137,3 @@ connection, which optionally contains a result set. On the R side, the
 driver class is just a dummy class with no contents (used only for
 dispatch), and both the connection and result objects point to the same
 external pointer.
-
-------------------------------------------------------------------------
-
-Please note that the ‘RPostgres’ project is released with a [Contributor
-Code of Conduct](https://rpostgres.r-dbi.org/CODE_OF_CONDUCT.html). By
-contributing to this project, you agree to abide by its terms.
