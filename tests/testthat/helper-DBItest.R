@@ -42,8 +42,6 @@ if (rlang::is_installed("DBItest")) {
       # Newly enabled by dbitest_version 1.9.0:
       # dbFetch(n = NA) errors instead of returning a chunk of rows
       "fetch_na_rows",
-      # The Arrow generics from DBI are not reexported
-      "reexport",
       # nanoarrow warns about lossy conversion of extended timestamps
       "arrow_write_table_arrow_roundtrip_timestamp_extended",
       "arrow_append_table_arrow_roundtrip_timestamp_extended",

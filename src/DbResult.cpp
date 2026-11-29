@@ -2,6 +2,7 @@
 #include "DbResult.h"
 #include "DbConnection.h"
 #include "DbResultImpl.h"
+#include "DeferredWarnings.h"
 
 // Construction ////////////////////////////////////////////////////////////////
 
@@ -14,11 +15,11 @@ DbResult::DbResult(const DbConnectionPtr& pConn) : pConn_(pConn) {
 }
 
 DbResult::~DbResult() {
-  try {
-    if (is_active()) {
-      pConn_->reset_current_result(this);
-    }
-  } catch (...) {}
+  // Also runs during garbage collection, inside an unrelated call:
+  // warnings from here are dropped.
+  // result_release() calls deactivate() first to keep them.
+  DeferredWarningsSuppressor suppress;
+  deactivate();
 }
 
 // Publics /////////////////////////////////////////////////////////////////////
@@ -59,6 +60,14 @@ cpp11::list DbResult::get_column_info() {
   out.attr("class") = "data.frame";
 
   return out;
+}
+
+void DbResult::deactivate() {
+  try {
+    if (is_active()) {
+      pConn_->reset_current_result(this);
+    }
+  } catch (...) {}
 }
 
 void DbResult::close() {
