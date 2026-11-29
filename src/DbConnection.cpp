@@ -295,9 +295,13 @@ void DbConnection::conn_stop(PGconn* conn, const char* msg) {
 void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
   // Backward-compatible message: prefer the result-specific text when
   // available.
+  // A message from the server arrives in the client encoding, which RPostgres
+  // sets to UTF-8. A message that libpq produces itself, such as for a lost
+  // connection, is in the native encoding of the R process.
   const char* res_msg = res ? PQresultErrorMessage(res) : NULL;
-  std::string full = std::string(msg) + " : " +
-                     (res_msg && *res_msg ? res_msg : PQerrorMessage(conn));
+  const bool from_server = res_msg && *res_msg;
+  std::string full =
+    std::string(msg) + " : " + (from_server ? res_msg : PQerrorMessage(conn));
 
   // Copy the libpq diagnostic fields into C++ strings and release `res`
   // before allocating any R object, so that an R error during allocation
@@ -339,11 +343,15 @@ void DbConnection::result_stop(PGresult* res, const char* msg, PGconn* conn) {
   }
   fields.names() = names;
 
-  static cpp11::function signal_pq_error =
+  cpp11::sexp message_char =
+    cpp11::safe[Rf_mkCharCE](full.c_str(), from_server ? CE_UTF8 : CE_NATIVE);
+  cpp11::sexp message = cpp11::safe[Rf_ScalarString](message_char);
+
+  // Looked up on every call rather than cached in a static,
+  // so that a reloaded namespace is honored; this only runs on errors.
+  cpp11::function signal_pq_error =
     cpp11::package("RPostgres")["signal_pq_error"];
-  // Pass arguments unconverted so cpp11 materializes the SEXPs inside the
-  // protected call construction (avoids a GC window on the message string).
-  signal_pq_error(full, fields);
+  signal_pq_error(message, fields);
 
   // signal_pq_error() always calls stop(); this is an unreachable fallback.
   cpp11::stop("%s", full.c_str());  // # nocov
