@@ -47,8 +47,6 @@
 
 - Warnings raised while a result or connection is in use are signaled only after the C++ code is done with it, so a calling handler can no longer free the result or close the connection under it (#669).
 
-- Add a `cleanup` script that removes `src/Makevars` and `configure.log` (#585).
-
 - Windows builds with Rtools use the vendored Boost headers (#656).
 
 ## Documentation
@@ -57,9 +55,7 @@
 
 - Show how to find tables in a non-default schema (@LeonidasZhak, #583, #675).
 
-- State the goals and non-goals of the package and correct the README's design notes on connections and results (#607, #672).
-
-- Use `pak::pak()` for the development install (#602).
+- Correct the README's design notes on connections and results (#607, #672), and use `pak::pak()` for the development install (#602).
 
 
 # RPostgres 1.4.10 (2026-02-15)
