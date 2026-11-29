@@ -5,6 +5,7 @@
 #include <boost/shared_ptr.hpp>
 #include "DbColumnDataType.h"
 #include "PqResultSource.h"
+#include "PqRowSink.h"
 
 class DbConnection;
 typedef boost::shared_ptr<DbConnection> DbConnectionPtr;
@@ -28,6 +29,7 @@ class PqResultImpl : boost::noncopyable, public PqResultSource {
     bool initialized_;
     std::vector<std::string> names_;
     std::vector<Oid> oids_;
+    std::vector<int> fmods_;
     std::vector<DATA_TYPE> types_;
     std::vector<bool> known_;
     size_t ncols_;
@@ -39,6 +41,7 @@ class PqResultImpl : boost::noncopyable, public PqResultSource {
     static std::vector<std::string> get_column_names(PGresult* spec);
     static DATA_TYPE get_column_type_from_oid(const Oid type);
     static std::vector<Oid> get_column_oids(PGresult* spec);
+    static std::vector<int> get_column_fmods(PGresult* spec);
     static std::vector<DATA_TYPE> get_column_types(
       const std::vector<Oid>& oids,
       const std::vector<std::string>& names
@@ -75,6 +78,7 @@ public:
   int n_rows_affected();
   void bind(const cpp11::list& params);
   cpp11::list fetch(const int n_max);
+  void fetch_into(PqRowSink& sink);
 
   cpp11::list get_column_info();
 
@@ -83,13 +87,14 @@ private:
   bool bind_row();
   void after_bind(bool params_have_rows);
 
-  cpp11::list fetch_rows(int n_max, int& n);
+  cpp11::list fetch_rows(const int n_max);
   void step();
   bool step_run();
   bool step_done();
   cpp11::list peek_first_row();
 
 private:
+  void check_ready() const;
   void conn_stop(const char* msg) const;
   [[noreturn]] void result_stop(PGresult* res, const char* msg) const;
 
@@ -99,7 +104,8 @@ private:
 
 public:
   // PqResultSource
-  PGresult* get_result();
+  const PGresult* get_result();
+  int get_row();
 
 private:
   bool wait_for_data();
