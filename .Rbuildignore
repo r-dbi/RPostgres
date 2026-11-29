@@ -21,7 +21,6 @@
 ^\.vscode$
 ^\.deps$
 ^autobrew$
-^cleanup$
 ^CRAN-SUBMISSION$
 ^\.gitpod\.yml$
 ^\.gitpod\.Dockerfile$
@@ -34,3 +33,6 @@
 ^\.clang-format$
 ^\.ccache$
 ^\.covrignore$
+^\.clang-format-ignore$
+^index\.md$
+^README\.Rmd$
