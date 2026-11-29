@@ -33,7 +33,7 @@ DbConnection::DbConnection(
   if (PQstatus(pConn_) != CONNECTION_OK) {
     std::string err = PQerrorMessage(pConn_);
     PQfinish(pConn_);
-    cpp11::stop(err);
+    cpp11::stop("%s", err.c_str());
   }
 
   PQsetClientEncoding(pConn_, "UTF-8");
@@ -106,7 +106,7 @@ void DbConnection::cancel_query() {
   // PQcancel() actually issues the cancel command to the backend.
   char errbuf[256];
   if (!PQcancel(cancel, errbuf, sizeof(errbuf))) {
-    cpp11::warning(std::string(errbuf));
+    cpp11::warning("%s", errbuf);
   }
 
   // free up the data structure allocated by PQgetCancel().
@@ -132,7 +132,7 @@ bool DbConnection::has_query() {
 Oid DbConnection::import_lo_from_file(std::string filename, Oid p_oid) {
   Oid lo_oid = lo_import_with_oid(pConn_, filename.c_str(), p_oid);
   if (lo_oid == InvalidOid) {
-    cpp11::stop(PQerrorMessage(pConn_));
+    cpp11::stop("%s", PQerrorMessage(pConn_));
   }
   return (lo_oid);
 }
@@ -140,7 +140,7 @@ Oid DbConnection::import_lo_from_file(std::string filename, Oid p_oid) {
 void DbConnection::export_lo_to_file(Oid p_oid, std::string filename) {
   int result = lo_export(pConn_, p_oid, filename.c_str());
   if (result != 1) {
-    cpp11::stop(PQerrorMessage(pConn_));
+    cpp11::stop("%s", PQerrorMessage(pConn_));
   }
 }
 
@@ -288,7 +288,7 @@ void DbConnection::conn_stop(const char* msg) {
 }
 
 void DbConnection::conn_stop(PGconn* conn, const char* msg) {
-  cpp11::stop(std::string(msg) + " : " + PQerrorMessage(conn));
+  cpp11::stop("%s : %s", msg, PQerrorMessage(conn));
 }
 
 void DbConnection::cleanup_query() {
