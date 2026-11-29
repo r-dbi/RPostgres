@@ -117,9 +117,10 @@ con <- dbConnect(RPostgres::Postgres(),dbname = 'DATABASE_NAME',
 
 ## Design notes
 
-On the C++ side, the connection is the only object with state, and it remembers just its current result set.
-An R result object has an external pointer of its own, which is separate from the connection's.
-Sending a new query cleans up that result set, and cancels it first if it is not yet finished.
+On the C++ side, a connection owns the libpq connection and remembers at most one current result set.
+The result object holds the state of its own query.
+An R result object holds its own external pointer to the C++ result, separate from the connection's.
+Sending a new query while a result set is still open warns, cancels the old query if it has not completed, and invalidates the old result.
 
 ---
 
