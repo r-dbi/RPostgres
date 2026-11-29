@@ -3,6 +3,7 @@
 
 test_that("connection errors show the database name verbatim", {
   skip_on_cran()
+  skip_if_not(postgresHasDefault())
 
   expect_error(
     dbConnect(Postgres(), dbname = "db%s%d%x"),
@@ -41,6 +42,11 @@ test_that("large object errors show the file name verbatim", {
 
   test_file_path <- file.path(test_path(), "data", "large_object.txt")
   oid <- dbWithTransaction(con, postgresImportLargeObject(con, test_file_path))
+  on.exit(
+    dbExecute(con, "SELECT lo_unlink($1)", params = list(oid)),
+    add = TRUE,
+    after = FALSE
+  )
   expect_error(
     dbWithTransaction(con, postgresExportLargeObject(con, oid, path)),
     path,

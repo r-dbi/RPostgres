@@ -275,9 +275,9 @@ void PqResultImpl::bind(const cpp11::list& params) {
 
   if (params.size() != cache.nparams_) {
     cpp11::stop(
-      "Query requires %i params; %i supplied.",
+      "Query requires %i params; %ld supplied.",
       cache.nparams_,
-      params.size()
+      static_cast<long>(params.size())
     );
   }
 
