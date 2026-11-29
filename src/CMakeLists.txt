@@ -21,6 +21,8 @@ add_library(RPostgres
   DbResult.h
   DbResultImpl.h
   DbResultImplDecl.h
+  DeferredWarnings.cpp
+  DeferredWarnings.h
   PqColumnDataSource.cpp
   PqColumnDataSource.h
   PqColumnDataSourceFactory.cpp
