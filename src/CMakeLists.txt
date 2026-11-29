@@ -21,6 +21,8 @@ add_library(RPostgres
   DbResult.h
   DbResultImpl.h
   DbResultImplDecl.h
+  DeferredWarnings.cpp
+  DeferredWarnings.h
   PqColumnDataSource.cpp
   PqColumnDataSource.h
   PqColumnDataSourceFactory.cpp
@@ -35,7 +37,6 @@ add_library(RPostgres
   PqResultSource.h
   PqUtils.cpp
   PqUtils.h
-  RPostgres-init.c
   RPostgres_types.h
   cpp11.cpp
   connection.cpp
@@ -43,7 +44,6 @@ add_library(RPostgres
   encode.h
   encrypt.cpp
   integer64.h
-  logging.cpp
   pch.h
   result.cpp
 )
