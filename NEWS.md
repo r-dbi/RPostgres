@@ -41,6 +41,8 @@
 
 - Prepared queries take their column names and types from the executed statement instead of enforcing those reported by the prepare step, also for empty results, for compatibility with pg_duckdb (@toppyy, #539, #676).
 
+- RPostgres requires DBI 1.4.0 or later.
+
 ## Bug fixes
 
 - Column names, file names and server messages are no longer interpreted as a printf format in errors and warnings (#665).
@@ -200,7 +202,7 @@
 
 ## Features
 
-- `dbWriteTable()` uses savepoints for its transactions, even if an external transaction is open. This does not affect Redshift, because savepoints are not supproted there (#342).
+- `dbWriteTable()` uses savepoints for its transactions, even if an external transaction is open. This does not affect Redshift, because savepoints are not supported there (#342).
 - With `dbConnect(check_interrupts = TRUE)`, interrupting a query now gives a dedicated error message. Very short-running queries no longer take one second to complete (#344).
 
 ## Bug fixes

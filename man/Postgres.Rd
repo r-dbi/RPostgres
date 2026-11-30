@@ -71,6 +71,11 @@ This setting does not change the time values returned, only their display.}
 
 \item{conn}{Connection to disconnect.}
 }
+\value{
+\code{Postgres()} returns a driver object of class \code{PqDriver}.
+\code{dbConnect()} returns a connection object of class \link[=PqConnection-class]{PqConnection}.
+\code{dbDisconnect()} returns \code{TRUE}, invisibly.
+}
 \description{
 \code{DBI::dbConnect()} establishes a connection to a database.
 Set \code{drv = Postgres()} to connect to a PostgreSQL(-ish) database.

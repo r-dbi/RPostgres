@@ -26,6 +26,13 @@ runs:
         createdb ${USERNAME}
       shell: bash
 
+    # tests/testthat/test-DBItest.R runs DBItest when this is set,
+    # so that a server that cannot be reached fails the check instead of skipping the suite.
+    - name: Require the database server in the tests
+      run: |
+        echo 'RPOSTGRES_REQUIRE_SERVER=true' | tee -a $GITHUB_ENV
+      shell: bash
+
     # Must happen after R is installed...
     - name: Define R CMD check error condition
       # Allow NOTEs on R 4.5 due to SET_TRUELENGTH, SET_GROWABLE_BIT and SETLENGTH from cpp11

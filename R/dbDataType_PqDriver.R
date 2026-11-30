@@ -2,6 +2,8 @@
 #'
 #' @param dbObj Postgres driver or connection.
 #' @param obj Object to convert
+#' @return A character vector of SQL data types,
+#'   named by column if `obj` is a data frame.
 #' @keywords internal
 #' @rdname dbDataType
 #' @usage NULL

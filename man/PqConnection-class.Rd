@@ -21,6 +21,13 @@
 
 \S4method{show}{PqConnection}(object)
 }
+\value{
+\code{format()} returns a string that describes the connection.
+\code{dbGetInfo()} returns a named list with the connection's database name, host, port, user name,
+protocol, server version and backend process ID.
+\code{dbIsValid()} returns a scalar logical.
+\code{show()} prints the connection and returns \code{NULL}, invisibly.
+}
 \description{
 PqConnection and methods.
 }

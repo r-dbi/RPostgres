@@ -88,11 +88,10 @@ The default maps to \code{TRUE} on connections established via \code{\link[=Post
 \item{row.names}{Either \code{TRUE}, \code{FALSE}, \code{NA} or a string.
 
 If \code{TRUE}, always translate row names to a column called "row_names".
-If \code{FALSE}, never translate row names. If \code{NA}, translate
-rownames only if they're a character vector.
+If \code{FALSE}, never translate row names.
+If \code{NA}, translate rownames only if they're a character vector.
 
-A string is equivalent to \code{TRUE}, but allows you to override the
-default name.
+A string is equivalent to \code{TRUE}, but allows you to override the default name.
 
 For backward compatibility, \code{NULL} is equivalent to \code{FALSE}.}
 
@@ -118,11 +117,20 @@ The types can only be specified with \code{append = FALSE}.}
 
 \item{con}{A database connection.}
 }
+\value{
+\code{dbAppendTable()} returns the number of rows appended.
+\code{dbExistsTable()} returns a scalar logical.
+\code{dbListFields()} and \code{dbListTables()} return a character vector.
+\code{dbListObjects()} returns a data frame with the columns \code{table} and \code{is_prefix}.
+\code{dbReadTable()} returns a data frame.
+\code{dbRemoveTable()} and \code{dbWriteTable()} return \code{TRUE}, invisibly.
+\code{sqlData()} returns the data frame with every column quoted for SQL.
+}
 \description{
 \code{\link[DBI:dbAppendTable]{dbAppendTable()}} is overridden because \pkg{RPostgres} uses placeholders of the form \verb{$1}, \verb{$2} etc. instead of \verb{?}.
 
 \code{\link[DBI:dbWriteTable]{dbWriteTable()}} executes several SQL statements that create/overwrite a table and fill it with values.
-\pkg{RPostgres} does not use parameterised queries to insert rows
+\pkg{RPostgres} does not use parameterized queries to insert rows
 because benchmarks revealed that this was considerably slower than using a single SQL string.
 }
 \section{Schemas, catalogs, tablespaces}{

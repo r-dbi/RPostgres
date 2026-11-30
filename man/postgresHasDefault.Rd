@@ -12,6 +12,12 @@ postgresDefault(...)
 \arguments{
 \item{...}{Additional arguments passed on to \code{\link[DBI:dbConnect]{dbConnect()}}}
 }
+\value{
+\code{postgresHasDefault()} returns \code{TRUE} if a connection to the default database succeeds,
+and \code{FALSE} otherwise.
+\code{postgresDefault()} returns a connection object of class \link[=PqConnection-class]{PqConnection},
+and signals a testthat skip condition if the connection fails.
+}
 \description{
 RPostgres examples and tests connect to a default database via \verb{dbConnect(}\code{\link[=Postgres]{Postgres()}}\verb{)}.
 This function checks if that database is available, and if not, displays an informative message.

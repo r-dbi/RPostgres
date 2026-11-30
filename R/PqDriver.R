@@ -9,6 +9,9 @@ Postgres <- function() {
 
 #' PqDriver and methods.
 #'
+#' @return `dbGetInfo()` returns a named list with the versions of the driver and of the libpq client library.
+#'   `dbUnloadDriver()` returns `NULL`.
+#'
 #' @export
 #' @keywords internal
 setClass("PqDriver", contains = "DBIDriver")

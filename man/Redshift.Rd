@@ -61,6 +61,11 @@ Setting to \code{TRUE} allows interruption of queries running too long.}
 The default is \code{"UTC"}.
 If \code{NULL} then no timezone is set, which defaults to the server's time zone.}
 }
+\value{
+\code{Redshift()} returns a driver object of class \code{RedshiftDriver}.
+\code{dbConnect()} returns a connection object of class \code{RedshiftConnection},
+which inherits from \link[=PqConnection-class]{PqConnection}.
+}
 \description{
 Use \code{drv = Redshift()} instead of \code{drv = Postgres()} to connect to an AWS Redshift cluster.
 All methods in \pkg{RPostgres} and downstream packages can be called on such connections.
