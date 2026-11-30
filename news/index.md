@@ -1,5 +1,118 @@
 # Changelog
 
+## RPostgres 1.5.0 (2026-11-30)
+
+### Breaking changes
+
+- Errors reported by the server are now classed rlang errors that carry
+  the SQLSTATE and the other libpq diagnostic fields (`detail`, `hint`,
+  `position`, `internal_query`, `context`, `schema`, `table`, `column`,
+  `constraint`, …), see
+  [`?"RPostgres-conditions"`](https://rpostgres.r-dbi.org/reference/RPostgres-conditions.md)
+  ([@schochastics](https://github.com/schochastics),
+  [\#581](https://github.com/r-dbi/RPostgres/issues/581),
+  [\#666](https://github.com/r-dbi/RPostgres/issues/666),
+  [\#671](https://github.com/r-dbi/RPostgres/issues/671)). The message
+  is formatted as rlang bullets instead of libpq’s
+  `ERROR:`/`DETAIL:`/`LINE n:` text, and also shows the internal query
+  of dynamic SQL, so code that matches the old message text must be
+  updated. Errors detected by libpq itself, such as a lost connection,
+  an interrupted query or a failed `select()` on the socket, are also
+  `RPostgres_error` conditions, without a SQLSTATE; errors from
+  [`dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html) stay
+  ordinary errors. A warning raised during the failing call, such as a
+  failed `PQcancel()`, is no longer signaled but carried in the error’s
+  `warnings` field. Match the class instead:
+
+  ``` r
+
+  tryCatch(
+    dbExecute(con, "INSERT INTO t (id) VALUES (1)"),
+    RPostgres_error_23505 = function(e) {
+      message("Duplicate key in ", e$table, ": ", e$detail)
+    }
+  )
+  ```
+
+- Dates and timestamps are parsed with bounds checks
+  ([\#660](https://github.com/r-dbi/RPostgres/issues/660)). `infinity`
+  and `-infinity` now become `Inf` and `-Inf`, BC dates give
+  astronomical years (1 BC is year 0), and years beyond 9999 are read
+  correctly, where these values previously came back as garbage. Offsets
+  from UTC with seconds, as PostgreSQL emits for local mean time, are
+  honored. A value in any other unexpected shape gives `NA`.
+
+### Features
+
+- RPostgres reexports the Arrow generics from DBI, so they work without
+  attaching DBI
+  ([\#634](https://github.com/r-dbi/RPostgres/issues/634)):
+
+  ``` r
+
+  con <- DBI::dbConnect(RPostgres::Postgres())
+  RPostgres::dbGetQueryArrow(con, "SELECT 1 AS a")
+  ```
+
+- [`dbGetQueryArrow()`](https://dbi.r-dbi.org/reference/dbGetQueryArrow.html)
+  and
+  [`dbSendQueryArrow()`](https://dbi.r-dbi.org/reference/dbSendQueryArrow.html)
+  accept a nanoarrow stream in `params`, which is bound with
+  [`dbBindArrow()`](https://dbi.r-dbi.org/reference/dbBind.html); if
+  binding `params` fails,
+  [`dbSendQuery()`](https://dbi.r-dbi.org/reference/dbSendQuery.html)
+  clears the new result instead of leaving an open result set behind
+  ([\#662](https://github.com/r-dbi/RPostgres/issues/662)). Parameters
+  are matched to `$1`, `$2`, … by position, so the error for a stream
+  with named columns now explains how to bind it
+  ([\#658](https://github.com/r-dbi/RPostgres/issues/658)):
+
+  ``` r
+
+  params <- nanoarrow::as_nanoarrow_array_stream(unname(data.frame(1L, "a")))
+  dbGetQueryArrow(con, "SELECT $1::int AS x, $2::text AS y", params = params)
+  ```
+
+- Prepared queries take their column names and types from the executed
+  statement instead of enforcing those reported by the prepare step,
+  also for empty results, for compatibility with pg_duckdb
+  ([@toppyy](https://github.com/toppyy),
+  [\#539](https://github.com/r-dbi/RPostgres/issues/539),
+  [\#676](https://github.com/r-dbi/RPostgres/issues/676)).
+
+### Bug fixes
+
+- Column names, file names and server messages are no longer interpreted
+  as a printf format in errors and warnings
+  ([\#665](https://github.com/r-dbi/RPostgres/issues/665)).
+
+- Warnings raised while a result or connection is in use are signaled
+  only after the C++ code is done with it, so a calling handler can no
+  longer free the result or close the connection under it
+  ([\#669](https://github.com/r-dbi/RPostgres/issues/669)).
+
+- Windows builds with Rtools use the vendored Boost headers
+  ([\#656](https://github.com/r-dbi/RPostgres/issues/656)).
+
+### Documentation
+
+- Explain the default socket directory of
+  [`dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html) and
+  how to override it with `host` or `PGHOST`
+  ([\#673](https://github.com/r-dbi/RPostgres/issues/673)).
+
+- Show how to find tables in a non-default schema
+  ([@LeonidasZhak](https://github.com/LeonidasZhak),
+  [\#583](https://github.com/r-dbi/RPostgres/issues/583),
+  [\#675](https://github.com/r-dbi/RPostgres/issues/675)).
+
+- Correct the README’s design notes on connections and results
+  ([\#607](https://github.com/r-dbi/RPostgres/issues/607),
+  [\#672](https://github.com/r-dbi/RPostgres/issues/672)), and use
+  [`pak::pak()`](https://pak.r-lib.org/reference/pak.html) for the
+  development install
+  ([\#602](https://github.com/r-dbi/RPostgres/issues/602)).
+
 ## RPostgres 1.4.10 (2026-02-15)
 
 ### Bug fixes

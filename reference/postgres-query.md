@@ -41,7 +41,10 @@ dbSendQuery(conn, statement, params = NULL, ..., immediate = FALSE)
   A list of query parameters to be substituted into a parameterised
   query. Query parameters are sent as strings, and the correct type is
   imputed by PostgreSQL. If this fails, you can manually cast the
-  parameter with e.g. `"$1::bigint"`.
+  parameter with e.g. `"$1::bigint"`. Parameters are matched to the
+  placeholders `$1`, `$2`, ... by position, so they must be unnamed, as
+  must the columns of a stream passed to
+  [`DBI::dbBindArrow()`](https://dbi.r-dbi.org/reference/dbBind.html).
 
 - ...:
 
@@ -70,7 +73,7 @@ dbSendQuery(conn, statement, params = NULL, ..., immediate = FALSE)
   A
   [PqConnection](https://rpostgres.r-dbi.org/reference/PqConnection-class.md)
   created by
-  [`DBI::dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html).
+  [`dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html).
 
 - statement:
 
@@ -87,7 +90,7 @@ dbSendQuery(conn, statement, params = NULL, ..., immediate = FALSE)
 With `immediate = TRUE`, it is possible to pass multiple queries or
 statements, separated by semicolons. For multiple statements, the
 resulting value of
-[`DBI::dbGetRowsAffected()`](https://dbi.r-dbi.org/reference/dbGetRowsAffected.html)
+[`dbGetRowsAffected()`](https://dbi.r-dbi.org/reference/dbGetRowsAffected.html)
 corresponds to the total number of affected rows. If multiple queries
 are used, all queries must return data with the same column names and
 types. Queries and statements can be mixed.

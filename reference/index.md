@@ -66,6 +66,8 @@ Functions specific to Postgres
 - [`RPostgres`](https://rpostgres.r-dbi.org/reference/RPostgres-package.md)
   [`RPostgres-package`](https://rpostgres.r-dbi.org/reference/RPostgres-package.md)
   : RPostgres: C++ Interface to PostgreSQL
+- [`RPostgres-conditions`](https://rpostgres.r-dbi.org/reference/RPostgres-conditions.md)
+  : RPostgres error conditions
 - [`postgresHasDefault()`](https://rpostgres.r-dbi.org/reference/postgresHasDefault.md)
   [`postgresDefault()`](https://rpostgres.r-dbi.org/reference/postgresHasDefault.md)
   : Check if default database is available.
