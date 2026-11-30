@@ -37,11 +37,11 @@ RPostgres aims to:
 * support parameterized queries through `dbSendQuery()` and `dbBind()`,
   so that values never have to be pasted into the SQL string
 * map PostgreSQL types to the R types that fit them best:
-  64-bit integers as `bit64::integer64` by default, `bytea` via `blob`, and date-time columns with an explicit time zone
+  64-bit integers as [`bit64::integer64`](https://bit64.r-lib.org/reference/bit64-package.html) by default, `bytea` via `blob`, and date-time columns with an explicit time zone
 * reach the PostgreSQL features that DBI has no generic for,
-  such as `LISTEN`/`NOTIFY` through `postgresWaitForNotify()`
-  and large objects through `postgresImportLargeObject()`
-* serve AWS Redshift clusters through `Redshift()`,
+  such as `LISTEN`/`NOTIFY` through [`postgresWaitForNotify()`](https://rpostgres.r-dbi.org/reference/postgresWaitForNotify.html)
+  and large objects through [`postgresImportLargeObject()`](https://rpostgres.r-dbi.org/reference/postgresImportLargeObject.html)
+* serve AWS Redshift clusters through [`Redshift()`](https://rpostgres.r-dbi.org/reference/Redshift.html),
   with the behavior of individual methods adjusted where that cluster differs
 
 It is explicitly not trying to:
