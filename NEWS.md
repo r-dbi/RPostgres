@@ -41,6 +41,8 @@
 
 - Prepared queries take their column names and types from the executed statement instead of enforcing those reported by the prepare step, also for empty results, for compatibility with pg_duckdb (@toppyy, #539, #676).
 
+- RPostgres requires DBI 1.4.0 or later.
+
 ## Bug fixes
 
 - Column names, file names and server messages are no longer interpreted as a printf format in errors and warnings (#665).
