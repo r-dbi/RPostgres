@@ -58,6 +58,13 @@ For backward compatibility, \code{NULL} is equivalent to \code{FALSE}.}
 \item{immediate}{If \code{TRUE}, uses the \code{PGsendQuery()} API instead of \code{PGprepare()}.
 This allows to pass multiple statements and turns off the ability to pass parameters.}
 }
+\value{
+\code{dbBind()} returns the result object, invisibly.
+\code{dbClearResult()} returns \code{TRUE}, invisibly.
+\code{dbFetch()} returns a data frame with the rows fetched.
+\code{dbHasCompleted()} returns a scalar logical.
+\code{dbSendQuery()} returns a result object of class \link[=PqResult-class]{PqResult}.
+}
 \description{
 To retrieve results a chunk at a time, use \code{dbSendQuery()},
 \code{dbFetch()}, then \code{dbClearResult()}.

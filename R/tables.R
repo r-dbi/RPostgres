@@ -47,6 +47,13 @@
 #'   This is slower, but always supported.
 #'   The default maps to `TRUE` on connections established via [Postgres()] and to `FALSE` on connections established via [Redshift()].
 #'
+#' @return `dbAppendTable()` returns the number of rows appended.
+#'   `dbExistsTable()` returns a scalar logical.
+#'   `dbListFields()` and `dbListTables()` return a character vector.
+#'   `dbListObjects()` returns a data frame with the columns `table` and `is_prefix`.
+#'   `dbReadTable()` returns a data frame.
+#'   `dbRemoveTable()` and `dbWriteTable()` return `TRUE`, invisibly.
+#'   `sqlData()` returns the data frame with every column quoted for SQL.
 #' @examplesIf postgresHasDefault()
 #' library(DBI)
 #' con <- dbConnect(RPostgres::Postgres())

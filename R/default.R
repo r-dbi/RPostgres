@@ -3,6 +3,9 @@
 #' RPostgres examples and tests connect to a default database via `dbConnect(`[RPostgres::Postgres()]`)`.
 #' This function checks if that database is available, and if not, displays an informative message.
 #'
+#' @return `postgresHasDefault()` returns `TRUE` if a connection to the default database succeeds,
+#'   and `FALSE` otherwise.
+#'   `postgresDefault()` returns a connection object of class [PqConnection-class].
 #' @param ... Additional arguments passed on to [dbConnect()]
 #' @export
 #' @examples

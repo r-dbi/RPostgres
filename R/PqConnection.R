@@ -3,6 +3,12 @@ NULL
 
 #' PqConnection and methods.
 #'
+#' @return `format()` returns a string that describes the connection.
+#'   `dbGetInfo()` returns a named list with the connection's database name, host, port, user name,
+#'   protocol, server version and backend process ID.
+#'   `dbIsValid()` returns a scalar logical.
+#'   `show()` prints the connection and returns `NULL`, invisibly.
+#'
 #' @keywords internal
 #' @export
 setClass(

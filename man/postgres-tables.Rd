@@ -117,6 +117,15 @@ The types can only be specified with \code{append = FALSE}.}
 
 \item{con}{A database connection.}
 }
+\value{
+\code{dbAppendTable()} returns the number of rows appended.
+\code{dbExistsTable()} returns a scalar logical.
+\code{dbListFields()} and \code{dbListTables()} return a character vector.
+\code{dbListObjects()} returns a data frame with the columns \code{table} and \code{is_prefix}.
+\code{dbReadTable()} returns a data frame.
+\code{dbRemoveTable()} and \code{dbWriteTable()} return \code{TRUE}, invisibly.
+\code{sqlData()} returns the data frame with every column quoted for SQL.
+}
 \description{
 \code{\link[DBI:dbAppendTable]{dbAppendTable()}} is overridden because \pkg{RPostgres} uses placeholders of the form \verb{$1}, \verb{$2} etc. instead of \verb{?}.
 

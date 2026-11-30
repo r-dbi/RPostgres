@@ -1,5 +1,11 @@
 #' PostgreSQL results.
 #'
+#' @return `dbColumnInfo()` returns a data frame with one row per column of the result,
+#'   with the column's `name` and `type` among its columns.
+#'   `dbGetRowCount()` and `dbGetRowsAffected()` return a scalar number.
+#'   `dbGetStatement()` returns the SQL query as a string.
+#'   `dbIsValid()` returns a scalar logical.
+#'
 #' @keywords internal
 #' @include PqConnection.R
 #' @export
@@ -30,6 +36,11 @@ setClass(
 #'   so they must be unnamed, as must the columns of a stream
 #'   passed to [DBI::dbBindArrow()].
 #' @param ... Other arguments needed for compatibility with generic (currently ignored).
+#' @return `dbBind()` returns the result object, invisibly.
+#'   `dbClearResult()` returns `TRUE`, invisibly.
+#'   `dbFetch()` returns a data frame with the rows fetched.
+#'   `dbHasCompleted()` returns a scalar logical.
+#'   `dbSendQuery()` returns a result object of class [PqResult-class].
 #' @examplesIf postgresHasDefault()
 #' library(DBI)
 #' db <- dbConnect(RPostgres::Postgres())
