@@ -2,6 +2,10 @@
 
 Changes since v1.5.0: <https://github.com/r-dbi/RPostgres/compare/v1.5.0...main>
 
+## Chore
+
+- Require DBI >= 1.4.0.
+
 # RPostgres 1.5.0 (2026-11-30)
 
 ## Breaking changes
