@@ -1,4 +1,4 @@
-# RPostgres 1.5.0 (2026-11-30)
+# RPostgres 1.5.0 (2026-12-01)
 
 ## Breaking changes
 
