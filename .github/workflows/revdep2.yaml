@@ -617,30 +617,6 @@ jobs:
         uses: cynkra/cynkratemplate/.github/actions/revdep2-driver-env@main
         with:
           not-cran-input: ${{ env.REVDEP2_NOT_CRAN }}
-      # Two steps, one driver. The install is minutes to an hour and the checks
-      # are hours, and as one step the run page could only report their sum --
-      # so "shard 14 took five hours" said nothing about whether it spent them
-      # unpacking dependencies or checking packages, and the install times turn
-      # out to vary by a lot between shards. Split, each is timed by Actions
-      # itself and readable at a glance from the job page.
-      #
-      # The phases share the job's environment and the work directory; the
-      # install leaves the libraries and a note of what it cost behind, and the
-      # check picks both up. Nothing is done twice.
-      # The same sampler the preflight runs, for the same reason, and the shard
-      # needed it more.
-      #
-      # Shard 16 of run 31951756102 died with "The hosted runner lost
-      # communication with the server", whose own advice names starvation of
-      # CPU, memory or network as the causes -- and there was not one number
-      # from that job to say which, because a runner that stops answering takes
-      # its `if: always()` steps with it. Only what was already streamed to the
-      # log survives, so the numbers have to be emitted while the work runs.
-      #
-      # Backgrounded once here rather than per step: a process started in one
-      # step outlives it, and Actions reaps it with the job. `RESOURCE_LOG` also
-      # puts the series in the shard artifact, for the jobs that do reach their
-      # upload.
       # A PostgreSQL server for the reverse dependencies whose tests and
       # examples use one when it is there, as in the `rcc` workflow's
       # `custom/after-install` hook; after the system tools, see
@@ -665,6 +641,30 @@ jobs:
             psql -c "SELECT version()"
         shell: bash
 
+      # Two steps, one driver. The install is minutes to an hour and the checks
+      # are hours, and as one step the run page could only report their sum --
+      # so "shard 14 took five hours" said nothing about whether it spent them
+      # unpacking dependencies or checking packages, and the install times turn
+      # out to vary by a lot between shards. Split, each is timed by Actions
+      # itself and readable at a glance from the job page.
+      #
+      # The phases share the job's environment and the work directory; the
+      # install leaves the libraries and a note of what it cost behind, and the
+      # check picks both up. Nothing is done twice.
+      # The same sampler the preflight runs, for the same reason, and the shard
+      # needed it more.
+      #
+      # Shard 16 of run 31951756102 died with "The hosted runner lost
+      # communication with the server", whose own advice names starvation of
+      # CPU, memory or network as the causes -- and there was not one number
+      # from that job to say which, because a runner that stops answering takes
+      # its `if: always()` steps with it. Only what was already streamed to the
+      # log survives, so the numbers have to be emitted while the work runs.
+      #
+      # Backgrounded once here rather than per step: a process started in one
+      # step outlives it, and Actions reaps it with the job. `RESOURCE_LOG` also
+      # puts the series in the shard artifact, for the jobs that do reach their
+      # upload.
       - name: Start the resource sampler
         run: |
           watch="${REVDEP2_DIR}/watch-resources.sh"

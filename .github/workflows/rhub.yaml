@@ -99,6 +99,9 @@ jobs:
       PGUSER: postgres
       PGPASSWORD: password
       PGDATABASE: postgres
+      # Fails the DBItest suite instead of skipping it when the server cannot be reached,
+      # where tests/testthat/test-DBItest.R reads it; unset for `nosuggests`, which has no server.
+      RPOSTGRES_REQUIRE_SERVER: ${{ matrix.config.label != 'nosuggests' && 'true' || '' }}
 
     steps:
       - uses: cynkra/cynkratemplate/.github/actions/rhub-check@main
@@ -127,9 +130,12 @@ jobs:
         with:
           postgres-version: 17
 
+      # RPOSTGRES_REQUIRE_SERVER fails the DBItest suite instead of skipping it
+      # when the server cannot be reached, where tests/testthat/test-DBItest.R reads it.
       - name: Create the default database
         run: |
           createdb "${USER:-${USERNAME}}"
+          echo "RPOSTGRES_REQUIRE_SERVER=true" >> "${GITHUB_ENV}"
         shell: bash
 
       - uses: cynkra/cynkratemplate/.github/actions/rhub-check@main
