@@ -99,8 +99,10 @@ jobs:
       PGUSER: postgres
       PGPASSWORD: password
       PGDATABASE: postgres
-      # Fails the DBItest suite instead of skipping it when the server cannot be reached,
-      # where tests/testthat/test-DBItest.R reads it; unset for `nosuggests`, which has no server.
+      # Unset for `nosuggests`, which has no server.
+      # Takes effect once the test gating from the resubmission branch `v1.5-reed` is on main:
+      # test-DBItest.R then fails instead of skipping DBItest when the server cannot be reached.
+      # Until then, DBItest runs whenever GITHUB_ACTIONS is true.
       RPOSTGRES_REQUIRE_SERVER: ${{ matrix.config.label != 'nosuggests' && 'true' || '' }}
 
     steps:
@@ -130,8 +132,8 @@ jobs:
         with:
           postgres-version: 17
 
-      # RPOSTGRES_REQUIRE_SERVER fails the DBItest suite instead of skipping it
-      # when the server cannot be reached, where tests/testthat/test-DBItest.R reads it.
+      # RPOSTGRES_REQUIRE_SERVER takes effect once the test gating from `v1.5-reed` is on main,
+      # as in the container job above; until then, DBItest runs whenever GITHUB_ACTIONS is true.
       - name: Create the default database
         run: |
           createdb "${USER:-${USERNAME}}"
