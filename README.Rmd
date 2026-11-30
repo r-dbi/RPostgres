@@ -14,7 +14,7 @@ output: cynkratemplate::readme_document
 [![CRAN status](https://www.r-pkg.org/badges/version/RPostgres)](https://CRAN.R-project.org/package=RPostgres)
 <!-- badges: end -->
 
-RPostgres is an DBI-compliant interface to the postgres database.
+RPostgres is a DBI-compliant interface to the postgres database.
 It's a ground-up rewrite using C++ and [cpp11](https://github.com/r-lib/cpp11).
 Compared to RPostgreSQL, it:
 
