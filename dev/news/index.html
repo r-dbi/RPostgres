@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">RPostgres</a>
 
-    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">1.4.10.9021</small>
+    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">1.5.0.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -37,262 +37,54 @@
     </div>
 
     <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9021" id="rpostgres-14109021-2026-11-28">RPostgres 1.4.10.9021 (2026-11-28)<a class="anchor" aria-label="anchor" href="#rpostgres-14109021-2026-11-28"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9021">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9021"></a></h3>
-<ul><li><p>Declare every vignette builder in DESCRIPTION (<a href="https://github.com/r-dbi/RPostgres/issues/622" class="external-link">#622</a>).</p></li>
-<li><p>Tidy DESCRIPTION with usethis::use_tidy_description() (<a href="https://github.com/r-dbi/RPostgres/issues/621" class="external-link">#621</a>).</p></li>
-</ul></div>
-<div class="section level3">
-<h3 id="continuous-integration-1-4-10-9021">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration-1-4-10-9021"></a></h3>
-<ul><li><p>Sync the workflows with cynkra/cynkratemplate (<a href="https://github.com/r-dbi/RPostgres/issues/620" class="external-link">#620</a>).</p></li>
-<li><p>Sync the workflows with cynkra/cynkratemplate (<a href="https://github.com/r-dbi/RPostgres/issues/619" class="external-link">#619</a>).</p></li>
-</ul></div>
+<h2 class="pkg-version" data-toc-text="development version" id="rpostgres-development-version">RPostgres (development version)<a class="anchor" aria-label="anchor" href="#rpostgres-development-version"></a></h2>
+<p>Changes since v1.5.0: <a href="https://github.com/r-dbi/RPostgres/compare/v1.5.0...main" class="external-link uri">https://github.com/r-dbi/RPostgres/compare/v1.5.0...main</a></p>
 </div>
     <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9020" id="rpostgres-14109020-2026-10-11">RPostgres 1.4.10.9020 (2026-10-11)<a class="anchor" aria-label="anchor" href="#rpostgres-14109020-2026-10-11"></a></h2>
+<h2 class="pkg-version" data-toc-text="1.5.0" id="rpostgres-150-2026-11-30">RPostgres 1.5.0 (2026-11-30)<a class="anchor" aria-label="anchor" href="#rpostgres-150-2026-11-30"></a></h2>
 <div class="section level3">
-<h3 id="chore-1-4-10-9020">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9020"></a></h3>
-<ul><li>Auto-update from GitHub Actions (<a href="https://github.com/r-dbi/RPostgres/issues/617" class="external-link">#617</a>).</li>
+<h3 id="breaking-changes-1-5-0">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-1-5-0"></a></h3>
+<ul><li>
+<p>Errors reported by the server are now classed rlang errors that carry the SQLSTATE and the other libpq diagnostic fields (<code>detail</code>, <code>hint</code>, <code>position</code>, <code>internal_query</code>, <code>context</code>, <code>schema</code>, <code>table</code>, <code>column</code>, <code>constraint</code>, …), see <code><a href="../reference/RPostgres-conditions.html">?"RPostgres-conditions"</a></code> (<a href="https://github.com/schochastics" class="external-link">@schochastics</a>, <a href="https://github.com/r-dbi/RPostgres/issues/581" class="external-link">#581</a>, <a href="https://github.com/r-dbi/RPostgres/issues/666" class="external-link">#666</a>, <a href="https://github.com/r-dbi/RPostgres/issues/671" class="external-link">#671</a>). The message is formatted as rlang bullets instead of libpq’s <code>ERROR:</code>/<code>DETAIL:</code>/<code>LINE n:</code> text, and also shows the internal query of dynamic SQL, so code that matches the old message text must be updated. Errors detected by libpq itself, such as a lost connection, an interrupted query or a failed <code>select()</code> on the socket, are also <code>RPostgres_error</code> conditions, without a SQLSTATE; errors from <code><a href="https://dbi.r-dbi.org/reference/dbConnect.html" class="external-link">dbConnect()</a></code> stay ordinary errors. A warning raised during the failing call, such as a failed <code>PQcancel()</code>, is no longer signaled but carried in the error’s <code>warnings</code> field. Match the class instead:</p>
+<div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch</a></span><span class="op">(</span></span>
+<span>  <span class="fu"><a href="https://dbi.r-dbi.org/reference/dbExecute.html" class="external-link">dbExecute</a></span><span class="op">(</span><span class="va">con</span>, <span class="st">"INSERT INTO t (id) VALUES (1)"</span><span class="op">)</span>,</span>
+<span>  RPostgres_error_23505 <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">e</span><span class="op">)</span> <span class="op">{</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/message.html" class="external-link">message</a></span><span class="op">(</span><span class="st">"Duplicate key in "</span>, <span class="va">e</span><span class="op">$</span><span class="va">table</span>, <span class="st">": "</span>, <span class="va">e</span><span class="op">$</span><span class="va">detail</span><span class="op">)</span></span>
+<span>  <span class="op">}</span></span>
+<span><span class="op">)</span></span></code></pre></div>
+</li>
+<li><p>Dates and timestamps are parsed with bounds checks (<a href="https://github.com/r-dbi/RPostgres/issues/660" class="external-link">#660</a>). <code>infinity</code> and <code>-infinity</code> now become <code>Inf</code> and <code>-Inf</code>, BC dates give astronomical years (1 BC is year 0), and years beyond 9999 are read correctly, where these values previously came back as garbage. Offsets from UTC with seconds, as PostgreSQL emits for local mean time, are honored. A value in any other unexpected shape gives <code>NA</code>.</p></li>
+</ul></div>
+<div class="section level3">
+<h3 id="features-1-5-0">Features<a class="anchor" aria-label="anchor" href="#features-1-5-0"></a></h3>
+<ul><li>
+<p>RPostgres reexports the Arrow generics from DBI, so they work without attaching DBI (<a href="https://github.com/r-dbi/RPostgres/issues/634" class="external-link">#634</a>):</p>
+<div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">con</span> <span class="op">&lt;-</span> <span class="fu">DBI</span><span class="fu">::</span><span class="fu"><a href="https://dbi.r-dbi.org/reference/dbConnect.html" class="external-link">dbConnect</a></span><span class="op">(</span><span class="fu">RPostgres</span><span class="fu">::</span><span class="fu"><a href="../reference/Postgres.html">Postgres</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu">RPostgres</span><span class="fu">::</span><span class="fu"><a href="https://dbi.r-dbi.org/reference/dbGetQueryArrow.html" class="external-link">dbGetQueryArrow</a></span><span class="op">(</span><span class="va">con</span>, <span class="st">"SELECT 1 AS a"</span><span class="op">)</span></span></code></pre></div>
+</li>
+<li>
+<p><code><a href="https://dbi.r-dbi.org/reference/dbGetQueryArrow.html" class="external-link">dbGetQueryArrow()</a></code> and <code><a href="https://dbi.r-dbi.org/reference/dbSendQueryArrow.html" class="external-link">dbSendQueryArrow()</a></code> accept a nanoarrow stream in <code>params</code>, which is bound with <code><a href="https://dbi.r-dbi.org/reference/dbBind.html" class="external-link">dbBindArrow()</a></code>; if binding <code>params</code> fails, <code><a href="https://dbi.r-dbi.org/reference/dbSendQuery.html" class="external-link">dbSendQuery()</a></code> clears the new result instead of leaving an open result set behind (<a href="https://github.com/r-dbi/RPostgres/issues/662" class="external-link">#662</a>). Parameters are matched to <code>$1</code>, <code>$2</code>, … by position, so the error for a stream with named columns now explains how to bind it (<a href="https://github.com/r-dbi/RPostgres/issues/658" class="external-link">#658</a>):</p>
+<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">params</span> <span class="op">&lt;-</span> <span class="fu">nanoarrow</span><span class="fu">::</span><span class="fu"><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html" class="external-link">as_nanoarrow_array_stream</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/unname.html" class="external-link">unname</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span><span class="fl">1L</span>, <span class="st">"a"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://dbi.r-dbi.org/reference/dbGetQueryArrow.html" class="external-link">dbGetQueryArrow</a></span><span class="op">(</span><span class="va">con</span>, <span class="st">"SELECT $1::int AS x, $2::text AS y"</span>, params <span class="op">=</span> <span class="va">params</span><span class="op">)</span></span></code></pre></div>
+</li>
+<li><p>Prepared queries take their column names and types from the executed statement instead of enforcing those reported by the prepare step, also for empty results, for compatibility with pg_duckdb (<a href="https://github.com/toppyy" class="external-link">@toppyy</a>, <a href="https://github.com/r-dbi/RPostgres/issues/539" class="external-link">#539</a>, <a href="https://github.com/r-dbi/RPostgres/issues/676" class="external-link">#676</a>).</p></li>
+</ul></div>
+<div class="section level3">
+<h3 id="bug-fixes-1-5-0">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-1-5-0"></a></h3>
+<ul><li><p>Column names, file names and server messages are no longer interpreted as a printf format in errors and warnings (<a href="https://github.com/r-dbi/RPostgres/issues/665" class="external-link">#665</a>).</p></li>
+<li><p>Warnings raised while a result or connection is in use are signaled only after the C++ code is done with it, so a calling handler can no longer free the result or close the connection under it (<a href="https://github.com/r-dbi/RPostgres/issues/669" class="external-link">#669</a>).</p></li>
+<li><p>Windows builds with Rtools use the vendored Boost headers (<a href="https://github.com/r-dbi/RPostgres/issues/656" class="external-link">#656</a>).</p></li>
+</ul></div>
+<div class="section level3">
+<h3 id="documentation-1-5-0">Documentation<a class="anchor" aria-label="anchor" href="#documentation-1-5-0"></a></h3>
+<ul><li><p>Explain the default socket directory of <code><a href="https://dbi.r-dbi.org/reference/dbConnect.html" class="external-link">dbConnect()</a></code> and how to override it with <code>host</code> or <code>PGHOST</code> (<a href="https://github.com/r-dbi/RPostgres/issues/673" class="external-link">#673</a>).</p></li>
+<li><p>Show how to find tables in a non-default schema (<a href="https://github.com/LeonidasZhak" class="external-link">@LeonidasZhak</a>, <a href="https://github.com/r-dbi/RPostgres/issues/583" class="external-link">#583</a>, <a href="https://github.com/r-dbi/RPostgres/issues/675" class="external-link">#675</a>).</p></li>
+<li><p>Correct the README’s design notes on connections and results (<a href="https://github.com/r-dbi/RPostgres/issues/607" class="external-link">#607</a>, <a href="https://github.com/r-dbi/RPostgres/issues/672" class="external-link">#672</a>), and use <code><a href="https://pak.r-lib.org/reference/pak.html" class="external-link">pak::pak()</a></code> for the development install (<a href="https://github.com/r-dbi/RPostgres/issues/602" class="external-link">#602</a>).</p></li>
 </ul></div>
 </div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9019" id="rpostgres-14109019-2026-09-27">RPostgres 1.4.10.9019 (2026-09-27)<a class="anchor" aria-label="anchor" href="#rpostgres-14109019-2026-09-27"></a></h2>
-<div class="section level3">
-<h3 id="bug-fixes-1-4-10-9019">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-1-4-10-9019"></a></h3>
-<div class="section level4">
-<h4 id="ci-1-4-10-9019">ci<a class="anchor" aria-label="anchor" href="#ci-1-4-10-9019"></a></h4>
-<ul><li>Restore the custom <code>before-install</code> and <code>after-install</code> actions (<a href="https://github.com/r-dbi/RPostgres/issues/616" class="external-link">#616</a>).</li>
-</ul></div>
-</div>
-<div class="section level3">
-<h3 id="continuous-integration-1-4-10-9019">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration-1-4-10-9019"></a></h3>
-<ul><li>Run coverage checks after pkgdown push.</li>
-</ul></div>
-<div class="section level3">
-<h3 id="testing-1-4-10-9019">Testing<a class="anchor" aria-label="anchor" href="#testing-1-4-10-9019"></a></h3>
-<ul><li>Drop the unused astyle helper (<a href="https://github.com/r-dbi/RPostgres/issues/614" class="external-link">#614</a>).</li>
-</ul></div>
-<div class="section level3">
-<h3 id="uncategorized-1-4-10-9019">Uncategorized<a class="anchor" aria-label="anchor" href="#uncategorized-1-4-10-9019"></a></h3>
-<ul><li><p>Feat(ci): Render <code>README.md</code> and <code>index.md</code> in CI (cynkra/cynkratemplate#118).</p></li>
-<li><p>Feat(ci): Run R-hub checks on every <code>cran-*</code> push, through <code>rhub-setup</code> and <code>rhub-check</code> actions (cynkra/cynkratemplate#145).</p></li>
-<li><p>Feat(ci): Report coverage on pull requests from this repository (cynkra/cynkratemplate#146).</p></li>
-<li><p>Ci: Bound every job with <code>timeout-minutes</code> (cynkra/cynkratemplate#144).</p></li>
-<li><p>Fix(revdep2): Let a slice with no packages check nothing instead of failing (cynkra/cynkratemplate#150).</p></li>
-<li><p>Feat: Build a binary package in every check job and share it as an artifact (cynkra/cynkratemplate#141).</p></li>
-<li><p>Fix(ci): Collect the fleet’s workflow fixes after the move to central actions (cynkra/cynkratemplate#139).</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9018" id="rpostgres-14109018-2026-09-15">RPostgres 1.4.10.9018 (2026-09-15)<a class="anchor" aria-label="anchor" href="#rpostgres-14109018-2026-09-15"></a></h2>
-<div class="section level3">
-<h3 id="documentation-1-4-10-9018">Documentation<a class="anchor" aria-label="anchor" href="#documentation-1-4-10-9018"></a></h3>
-<ul><li><p>Break lines at meaning boundaries (<a href="https://github.com/r-dbi/RPostgres/issues/606" class="external-link">#606</a>).</p></li>
-<li><p>Point the coverage badge at the branch that exists (<a href="https://github.com/r-dbi/RPostgres/issues/599" class="external-link">#599</a>, <a href="https://github.com/r-dbi/RPostgres/issues/605" class="external-link">#605</a>).</p></li>
-<li><p>Use <code><a href="https://pak.r-lib.org/reference/pak.html" class="external-link">pak::pak()</a></code> for the development install (<a href="https://github.com/r-dbi/RPostgres/issues/602" class="external-link">#602</a>).</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9017" id="rpostgres-14109017-2026-09-13">RPostgres 1.4.10.9017 (2026-09-13)<a class="anchor" aria-label="anchor" href="#rpostgres-14109017-2026-09-13"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9017">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9017"></a></h3>
-<ul><li><p>Remove Copilot setup steps.</p></li>
-<li><p>Record the v1.4.8 tag on the mainline (<a href="https://github.com/r-dbi/RPostgres/issues/604" class="external-link">#604</a>).</p></li>
-</ul></div>
-<div class="section level3">
-<h3 id="uncategorized-1-4-10-9017">Uncategorized<a class="anchor" aria-label="anchor" href="#uncategorized-1-4-10-9017"></a></h3>
-<ul><li><p>Refactor(ci): Serve the actions from this repository instead of copying them (cynkra/cynkratemplate#121).</p></li>
-<li><p>Refactor(ci): Move every script out of the workflows and into a named action (cynkra/cynkratemplate#120).</p></li>
-<li><p>Refactor(ci): Make an action of what the workflows say more than once.</p></li>
-<li><p>Refactor(ci): Move every script that could change out of the workflows.</p></li>
-<li><p>Refactor(ci): Extract the last three scripts, which only a named action can hold.</p></li>
-<li><p>Fix(fledge): Push the bump to the default branch wherever that is allowed (cynkra/cynkratemplate#117).</p></li>
-<li><p>Fix(ci): Make a failing <code>rcc</code> run say what failed, and link to it (cynkra/cynkratemplate#115).</p></li>
-<li><p>Fix(ci): Exempt deprecation warnings from the roxygenize warning gate (cynkra/cynkratemplate#114).</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9016" id="rpostgres-14109016-2026-09-13">RPostgres 1.4.10.9016 (2026-09-13)<a class="anchor" aria-label="anchor" href="#rpostgres-14109016-2026-09-13"></a></h2>
-<div class="section level3">
-<h3 id="bug-fixes-1-4-10-9016">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-1-4-10-9016"></a></h3>
-<div class="section level4">
-<h4 id="ci-1-4-10-9016">ci<a class="anchor" aria-label="anchor" href="#ci-1-4-10-9016"></a></h4>
-<ul><li>Drop the ARM64 Windows entry, which has no PostgreSQL server (<a href="https://github.com/r-dbi/RPostgres/issues/601" class="external-link">#601</a>).</li>
-</ul></div>
-</div>
-<div class="section level3">
-<h3 id="features-1-4-10-9016">Features<a class="anchor" aria-label="anchor" href="#features-1-4-10-9016"></a></h3>
-<div class="section level4">
-<h4 id="ci-1-4-10-9016-1">ci<a class="anchor" aria-label="anchor" href="#ci-1-4-10-9016-1"></a></h4>
-<ul><li>Align the <code>revdep2</code>, <code>revdep4</code> and <code>revdepx</code> subsystems with <code>rigraph</code>.</li>
-</ul></div>
-</div>
-<div class="section level3">
-<h3 id="uncategorized-1-4-10-9016">Uncategorized<a class="anchor" aria-label="anchor" href="#uncategorized-1-4-10-9016"></a></h3>
-<ul><li>Perf(revdepx): Compile the revdeps’ checks through ccache.</li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9015" id="rpostgres-14109015-2026-09-05">RPostgres 1.4.10.9015 (2026-09-05)<a class="anchor" aria-label="anchor" href="#rpostgres-14109015-2026-09-05"></a></h2>
-<div class="section level3">
-<h3 id="bug-fixes-1-4-10-9015">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-1-4-10-9015"></a></h3>
-<div class="section level4">
-<h4 id="ci-1-4-10-9015">ci<a class="anchor" aria-label="anchor" href="#ci-1-4-10-9015"></a></h4>
-<ul><li>Backport kit fixes from <code>rigraph</code>, <code>duckdb-r</code> and <code>dm</code>.</li>
-</ul></div>
-</div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9014" id="rpostgres-14109014-2026-08-08">RPostgres 1.4.10.9014 (2026-08-08)<a class="anchor" aria-label="anchor" href="#rpostgres-14109014-2026-08-08"></a></h2>
-<div class="section level3">
-<h3 id="continuous-integration-1-4-10-9014">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration-1-4-10-9014"></a></h3>
-<ul><li><p>Wrap the commit status update into an action.</p></li>
-<li><p>Route ccache through one-word compiler wrappers on Unix.</p></li>
-<li><p>Name every step and restore the log entry <code>setup-pandoc</code> swallows.</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9013" id="rpostgres-14109013-2026-08-06">RPostgres 1.4.10.9013 (2026-08-06)<a class="anchor" aria-label="anchor" href="#rpostgres-14109013-2026-08-06"></a></h2>
-<div class="section level3">
-<h3 id="continuous-integration-1-4-10-9013">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration-1-4-10-9013"></a></h3>
-<ul><li>Add sharded <code>revdep2</code> workflow.</li>
-</ul></div>
-<div class="section level3">
-<h3 id="uncategorized-1-4-10-9013">Uncategorized<a class="anchor" aria-label="anchor" href="#uncategorized-1-4-10-9013"></a></h3>
-<ul><li><p>Ci: Harden <code>workflow_run</code> workflows against untrusted pull requests (<a href="https://github.com/r-dbi/RPostgres/issues/106" class="external-link">#106</a>).</p></li>
-<li><p>Ci: Pin third-party actions to commits and let Renovate keep them pinned (<a href="https://github.com/r-dbi/RPostgres/issues/105" class="external-link">#105</a>).</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9012" id="rpostgres-14109012-2026-08-05">RPostgres 1.4.10.9012 (2026-08-05)<a class="anchor" aria-label="anchor" href="#rpostgres-14109012-2026-08-05"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9012">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9012"></a></h3>
-<ul><li>Auto-update from GitHub Actions (<a href="https://github.com/r-dbi/RPostgres/issues/595" class="external-link">#595</a>).</li>
-</ul></div>
-<div class="section level3">
-<h3 id="continuous-integration-1-4-10-9012">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration-1-4-10-9012"></a></h3>
-<ul><li>Remove unused pr-commands workflow.</li>
-</ul></div>
-<div class="section level3">
-<h3 id="uncategorized-1-4-10-9012">Uncategorized<a class="anchor" aria-label="anchor" href="#uncategorized-1-4-10-9012"></a></h3>
-<ul><li><p>Ci: Give every workflow and job an explicit <code>permissions</code> block (<a href="https://github.com/r-dbi/RPostgres/issues/103" class="external-link">#103</a>).</p></li>
-<li><p>Ci: Pass workflow context through the environment, not into script text (<a href="https://github.com/r-dbi/RPostgres/issues/102" class="external-link">#102</a>).</p></li>
-<li><p>Ci: Add a Windows arm64 (<code>windows-11-arm</code>) check on R-release (<a href="https://github.com/r-dbi/RPostgres/issues/99" class="external-link">#99</a>).</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9011" id="rpostgres-14109011-2026-07-28">RPostgres 1.4.10.9011 (2026-07-28)<a class="anchor" aria-label="anchor" href="#rpostgres-14109011-2026-07-28"></a></h2>
-<div class="section level3">
-<h3 id="bug-fixes-1-4-10-9011">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-1-4-10-9011"></a></h3>
-<div class="section level4">
-<h4 id="ci-1-4-10-9011">ci<a class="anchor" aria-label="anchor" href="#ci-1-4-10-9011"></a></h4>
-<ul><li>Emit empty package matrix when there are no (rev)deps.</li>
-</ul></div>
-</div>
-<div class="section level3">
-<h3 id="continuous-integration-1-4-10-9011">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration-1-4-10-9011"></a></h3>
-<ul><li><p>Remove stale workflow.</p></li>
-<li><p>Install <code>tzdata-legacy</code> on Ubuntu 26.04 (<a href="https://github.com/r-dbi/RPostgres/issues/593" class="external-link">#593</a>).</p></li>
-<li><p>Lock down <code>format-suggest</code> egress (audit → block).</p></li>
-<li><p>Run on Ubuntu 26.04.</p></li>
-<li><p>Align workflows with template.</p></li>
-</ul></div>
-<div class="section level3">
-<h3 id="uncategorized-1-4-10-9011">Uncategorized<a class="anchor" aria-label="anchor" href="#uncategorized-1-4-10-9011"></a></h3>
-<ul><li><p>Ci: Apply matrix <code>env</code> vars in the workflow, not in custom actions (<a href="https://github.com/r-dbi/RPostgres/issues/95" class="external-link">#95</a>).</p></li>
-<li><p>Ci: Link the responsible workflow run in snapshot update PRs (<a href="https://github.com/r-dbi/RPostgres/issues/96" class="external-link">#96</a>).</p></li>
-<li><p>Ci: Harden <code>format-suggest</code> against <code>pull_request_target</code> pwn requests (<a href="https://github.com/r-dbi/RPostgres/issues/93" class="external-link">#93</a>).</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9010" id="rpostgres-14109010-2026-06-21">RPostgres 1.4.10.9010 (2026-06-21)<a class="anchor" aria-label="anchor" href="#rpostgres-14109010-2026-06-21"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9010">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9010"></a></h3>
-<ul><li>Auto-update from GitHub Actions (<a href="https://github.com/r-dbi/RPostgres/issues/582" class="external-link">#582</a>).</li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9009" id="rpostgres-14109009-2026-05-24">RPostgres 1.4.10.9009 (2026-05-24)<a class="anchor" aria-label="anchor" href="#rpostgres-14109009-2026-05-24"></a></h2>
-<div class="section level3">
-<h3 id="continuous-integration-1-4-10-9009">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration-1-4-10-9009"></a></h3>
-<ul><li><p>Update ccache-action reference.</p></li>
-<li><p>Bump action version.</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9008" id="rpostgres-14109008-2026-05-16">RPostgres 1.4.10.9008 (2026-05-16)<a class="anchor" aria-label="anchor" href="#rpostgres-14109008-2026-05-16"></a></h2>
-<ul><li>Ci: Unify fledge.yaml across cynkratemplate and fledge (<a href="https://github.com/r-dbi/RPostgres/issues/86" class="external-link">#86</a>).</li>
-</ul></div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9007" id="rpostgres-14109007-2026-05-13">RPostgres 1.4.10.9007 (2026-05-13)<a class="anchor" aria-label="anchor" href="#rpostgres-14109007-2026-05-13"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9007">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9007"></a></h3>
-<ul><li>Add ccache to <code>.gitignore</code> and <code>.Rbuildignore</code>.</li>
-</ul></div>
-<div class="section level3">
-<h3 id="continuous-integration-1-4-10-9007">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration-1-4-10-9007"></a></h3>
-<ul><li><p>Create snapshot update PR against correct branch.</p></li>
-<li><p>Add reference to <code>/apply-patch</code> workflow in commit message.</p></li>
-<li><p>Clarify rationale for not deploying on schedule.</p></li>
-<li><p>Only run fledge on pushes to main.</p></li>
-<li><p>Tweak fledge workflow and ccache action.</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9006" id="rpostgres-14109006-2026-05-06">RPostgres 1.4.10.9006 (2026-05-06)<a class="anchor" aria-label="anchor" href="#rpostgres-14109006-2026-05-06"></a></h2>
-<div class="section level3">
-<h3 id="continuous-integration-1-4-10-9006">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration-1-4-10-9006"></a></h3>
-<ul><li><p>Cosmetics.</p></li>
-<li><p>Bump action versions.</p></li>
-<li><p>Align fledge workflow.</p></li>
-<li><p>Harmonize.</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9005" id="rpostgres-14109005-2026-05-05">RPostgres 1.4.10.9005 (2026-05-05)<a class="anchor" aria-label="anchor" href="#rpostgres-14109005-2026-05-05"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9005">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9005"></a></h3>
-<ul><li>Auto-update from GitHub Actions (<a href="https://github.com/r-dbi/RPostgres/issues/565" class="external-link">#565</a>).</li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9004" id="rpostgres-14109004-2026-03-22">RPostgres 1.4.10.9004 (2026-03-22)<a class="anchor" aria-label="anchor" href="#rpostgres-14109004-2026-03-22"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9004">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9004"></a></h3>
-<ul><li>Auto-update from GitHub Actions (<a href="https://github.com/r-dbi/RPostgres/issues/562" class="external-link">#562</a>).</li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9003" id="rpostgres-14109003-2026-03-14">RPostgres 1.4.10.9003 (2026-03-14)<a class="anchor" aria-label="anchor" href="#rpostgres-14109003-2026-03-14"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9003">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9003"></a></h3>
-<ul><li>Auto-update from GitHub Actions (<a href="https://github.com/r-dbi/RPostgres/issues/560" class="external-link">#560</a>).</li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9002" id="rpostgres-14109002-2026-03-13">RPostgres 1.4.10.9002 (2026-03-13)<a class="anchor" aria-label="anchor" href="#rpostgres-14109002-2026-03-13"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9002">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9002"></a></h3>
-<ul><li><p>Auto-update from GitHub Actions (<a href="https://github.com/r-dbi/RPostgres/issues/558" class="external-link">#558</a>).</p></li>
-<li><p>Auto-update from GitHub Actions (<a href="https://github.com/r-dbi/RPostgres/issues/556" class="external-link">#556</a>).</p></li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9001" id="rpostgres-14109001-2026-03-08">RPostgres 1.4.10.9001 (2026-03-08)<a class="anchor" aria-label="anchor" href="#rpostgres-14109001-2026-03-08"></a></h2>
-<div class="section level3">
-<h3 id="chore-1-4-10-9001">Chore<a class="anchor" aria-label="anchor" href="#chore-1-4-10-9001"></a></h3>
-<ul><li>Auto-update from GitHub Actions (<a href="https://github.com/r-dbi/RPostgres/issues/554" class="external-link">#554</a>).</li>
-</ul></div>
-</div>
-    <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.4.10.9000" id="rpostgres-14109000-2026-02-16">RPostgres 1.4.10.9000 (2026-02-16)<a class="anchor" aria-label="anchor" href="#rpostgres-14109000-2026-02-16"></a></h2>
-<ul><li><p>Merge tag ‘v1.4.9’.</p></li>
-<li><p>New <code><a href="../reference/postgresExportLargeObject.html">postgresExportLargeObject()</a></code> function for exporting large objects to files (<a href="https://github.com/r-dbi/RPostgres/issues/519" class="external-link">#519</a>, <a href="https://github.com/r-dbi/RPostgres/issues/520" class="external-link">#520</a>).</p></li>
-<li><p>Remove plogr (<a href="https://github.com/r-dbi/RPostgres/issues/545" class="external-link">#545</a>).</p></li>
-<li><p>Format C++ code with clang-format.</p></li>
-<li><p>Add comprehensive GitHub Copilot instructions (<a href="https://github.com/r-dbi/RPostgres/issues/522" class="external-link">#522</a>).</p></li>
-</ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="1.4.10" id="rpostgres-1410-2026-02-15">RPostgres 1.4.10 (2026-02-15)<a class="anchor" aria-label="anchor" href="#rpostgres-1410-2026-02-15"></a></h2>
 <div class="section level3">
