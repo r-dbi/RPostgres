@@ -50,7 +50,6 @@ libpq's
 lubridate
 nanoarrow
 oid
-parameterised
 pgSQL
 pkgdown
 plogr

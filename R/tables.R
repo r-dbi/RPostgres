@@ -1,7 +1,7 @@
 #' Convenience functions for reading/writing DBMS tables
 #'
 #' @description [dbWriteTable()] executes several SQL statements that create/overwrite a table and fill it with values.
-#' \pkg{RPostgres} does not use parameterised queries to insert rows
+#' \pkg{RPostgres} does not use parameterized queries to insert rows
 #' because benchmarks revealed that this was considerably slower than using a single SQL string.
 #'
 #' @section Schemas, catalogs, tablespaces:

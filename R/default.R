@@ -5,7 +5,8 @@
 #'
 #' @return `postgresHasDefault()` returns `TRUE` if a connection to the default database succeeds,
 #'   and `FALSE` otherwise.
-#'   `postgresDefault()` returns a connection object of class [PqConnection-class].
+#'   `postgresDefault()` returns a connection object of class [PqConnection-class],
+#'   and signals a testthat skip condition if the connection fails.
 #' @param ... Additional arguments passed on to [dbConnect()]
 #' @export
 #' @examples

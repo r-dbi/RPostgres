@@ -29,7 +29,7 @@ setClass(
 #'
 #' @param conn A [PqConnection-class] created by [dbConnect()].
 #' @param statement An SQL string to execute.
-#' @param params A list of query parameters to be substituted into a parameterised query.
+#' @param params A list of query parameters to be substituted into a parameterized query.
 #'   Query parameters are sent as strings, and the correct type is imputed by PostgreSQL.
 #'   If this fails, you can manually cast the parameter with e.g. `"$1::bigint"`.
 #'   Parameters are matched to the placeholders `$1`, `$2`, ... by position,

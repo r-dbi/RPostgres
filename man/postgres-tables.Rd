@@ -130,7 +130,7 @@ The types can only be specified with \code{append = FALSE}.}
 \code{\link[DBI:dbAppendTable]{dbAppendTable()}} is overridden because \pkg{RPostgres} uses placeholders of the form \verb{$1}, \verb{$2} etc. instead of \verb{?}.
 
 \code{\link[DBI:dbWriteTable]{dbWriteTable()}} executes several SQL statements that create/overwrite a table and fill it with values.
-\pkg{RPostgres} does not use parameterised queries to insert rows
+\pkg{RPostgres} does not use parameterized queries to insert rows
 because benchmarks revealed that this was considerably slower than using a single SQL string.
 }
 \section{Schemas, catalogs, tablespaces}{
