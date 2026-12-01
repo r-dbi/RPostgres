@@ -6,7 +6,7 @@ etc. instead of `?`.
 
 [`dbWriteTable()`](https://dbi.r-dbi.org/reference/dbWriteTable.html)
 executes several SQL statements that create/overwrite a table and fill
-it with values. RPostgres does not use parameterised queries to insert
+it with values. RPostgres does not use parameterized queries to insert
 rows because benchmarks revealed that this was considerably slower than
 using a single SQL string.
 
@@ -153,6 +153,27 @@ sqlData(con, value, row.names = FALSE, ...)
 
   A database connection.
 
+## Value
+
+[`dbAppendTable()`](https://dbi.r-dbi.org/reference/dbAppendTable.html)
+returns the number of rows appended.
+[`dbExistsTable()`](https://dbi.r-dbi.org/reference/dbExistsTable.html)
+returns a scalar logical.
+[`dbListFields()`](https://dbi.r-dbi.org/reference/dbListFields.html)
+and
+[`dbListTables()`](https://dbi.r-dbi.org/reference/dbListTables.html)
+return a character vector.
+[`dbListObjects()`](https://dbi.r-dbi.org/reference/dbListObjects.html)
+returns a data frame with the columns `table` and `is_prefix`.
+[`dbReadTable()`](https://dbi.r-dbi.org/reference/dbReadTable.html)
+returns a data frame.
+[`dbRemoveTable()`](https://dbi.r-dbi.org/reference/dbRemoveTable.html)
+and
+[`dbWriteTable()`](https://dbi.r-dbi.org/reference/dbWriteTable.html)
+return `TRUE`, invisibly.
+[`sqlData()`](https://dbi.r-dbi.org/reference/sqlData.html) returns the
+data frame with every column quoted for SQL.
+
 ## Schemas, catalogs, tablespaces
 
 Pass an identifier created with
@@ -249,7 +270,7 @@ dbWriteTable(con, table, iris[1:3, ])
 # List the tables in the schema, or check for one
 dbListObjects(con, Id(schema = schema))
 #>                                          table is_prefix
-#> 1 <Id> "rpostgres_example_3e9b6e6d74bf"."iris"     FALSE
+#> 1 <Id> "rpostgres_example_518c11f98127"."iris"     FALSE
 dbExistsTable(con, table)
 #> [1] TRUE
 

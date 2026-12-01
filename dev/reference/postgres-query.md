@@ -38,7 +38,7 @@ dbSendQuery(conn, statement, params = NULL, ..., immediate = FALSE)
 
 - params:
 
-  A list of query parameters to be substituted into a parameterised
+  A list of query parameters to be substituted into a parameterized
   query. Query parameters are sent as strings, and the correct type is
   imputed by PostgreSQL. If this fails, you can manually cast the
   parameter with e.g. `"$1::bigint"`. Parameters are matched to the
@@ -84,6 +84,20 @@ dbSendQuery(conn, statement, params = NULL, ..., immediate = FALSE)
   If `TRUE`, uses the `PGsendQuery()` API instead of `PGprepare()`. This
   allows to pass multiple statements and turns off the ability to pass
   parameters.
+
+## Value
+
+[`dbBind()`](https://dbi.r-dbi.org/reference/dbBind.html) returns the
+result object, invisibly.
+[`dbClearResult()`](https://dbi.r-dbi.org/reference/dbClearResult.html)
+returns `TRUE`, invisibly.
+[`dbFetch()`](https://dbi.r-dbi.org/reference/dbFetch.html) returns a
+data frame with the rows fetched.
+[`dbHasCompleted()`](https://dbi.r-dbi.org/reference/dbHasCompleted.html)
+returns a scalar logical.
+[`dbSendQuery()`](https://dbi.r-dbi.org/reference/dbSendQuery.html)
+returns a result object of class
+[PqResult](https://rpostgres.r-dbi.org/dev/reference/PqResult-class.md).
 
 ## Multiple queries and statements
 

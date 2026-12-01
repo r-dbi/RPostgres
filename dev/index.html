@@ -57,9 +57,9 @@
 </h1></div>
 <!-- badges: start -->
 
-<p>RPostgres is an DBI-compliant interface to the postgres database. It’s a ground-up rewrite using C++ and <a href="https://github.com/r-lib/cpp11" class="external-link">cpp11</a>. Compared to RPostgreSQL, it:</p>
+<p>RPostgres is a DBI-compliant interface to the postgres database. It’s a ground-up rewrite using C++ and <a href="https://github.com/r-lib/cpp11" class="external-link">cpp11</a>. Compared to RPostgreSQL, it:</p>
 <ul>
-<li><p>Has full support for parameterised queries via <code><a href="https://dbi.r-dbi.org/reference/dbSendQuery.html" class="external-link">dbSendQuery()</a></code>, and <code><a href="https://dbi.r-dbi.org/reference/dbBind.html" class="external-link">dbBind()</a></code>.</p></li>
+<li><p>Has full support for parameterized queries via <code><a href="https://dbi.r-dbi.org/reference/dbSendQuery.html" class="external-link">dbSendQuery()</a></code>, and <code><a href="https://dbi.r-dbi.org/reference/dbBind.html" class="external-link">dbBind()</a></code>.</p></li>
 <li><p>Automatically cleans up open connections and result sets, ensuring that you don’t need to worry about leaking connections or memory.</p></li>
 <li><p>Is a little faster, saving ~5 ms per query. (For reference, it takes around 5ms to retrieve a 1000 x 25 result set from a local database, so this is decent speed up for smaller queries.)</p></li>
 <li><p>A simplified build process that relies on system libpq.</p></li>
@@ -70,11 +70,11 @@
 <p>RPostgres aims to:</p>
 <ul>
 <li>implement the <a href="https://dbi.r-dbi.org/articles/spec.html" class="external-link">DBI specification</a> for PostgreSQL, and to keep proving it by running the <code>DBItest</code> suite as part of its own tests</li>
-<li>support parameterised queries through <code><a href="https://dbi.r-dbi.org/reference/dbSendQuery.html" class="external-link">dbSendQuery()</a></code> and <code><a href="https://dbi.r-dbi.org/reference/dbBind.html" class="external-link">dbBind()</a></code>, so that values never have to be pasted into the SQL string</li>
-<li>map PostgreSQL types to the R types that fit them best: 64-bit integers as <code><a href="https://bit64.r-lib.org/reference/bit64-package.html" class="external-link">bit64::integer64</a></code> by default, <code>bytea</code> via <code>blob</code>, and date-time columns with an explicit time zone</li>
-<li>reach the PostgreSQL features that DBI has no generic for, such as <code>LISTEN</code>/<code>NOTIFY</code> through <code><a href="reference/postgresWaitForNotify.html">postgresWaitForNotify()</a></code> and large objects through <code><a href="reference/postgresImportLargeObject.html">postgresImportLargeObject()</a></code>
+<li>support parameterized queries through <code><a href="https://dbi.r-dbi.org/reference/dbSendQuery.html" class="external-link">dbSendQuery()</a></code> and <code><a href="https://dbi.r-dbi.org/reference/dbBind.html" class="external-link">dbBind()</a></code>, so that values never have to be pasted into the SQL string</li>
+<li>map PostgreSQL types to the R types that fit them best: 64-bit integers as <a href="https://bit64.r-lib.org/reference/bit64-package.html" class="external-link"><code>bit64::integer64</code></a> by default, <code>bytea</code> via <code>blob</code>, and date-time columns with an explicit time zone</li>
+<li>reach the PostgreSQL features that DBI has no generic for, such as <code>LISTEN</code>/<code>NOTIFY</code> through <a href="https://rpostgres.r-dbi.org/reference/postgresWaitForNotify.html"><code>postgresWaitForNotify()</code></a> and large objects through <a href="https://rpostgres.r-dbi.org/reference/postgresImportLargeObject.html"><code>postgresImportLargeObject()</code></a>
 </li>
-<li>serve AWS Redshift clusters through <code><a href="reference/Redshift.html">Redshift()</a></code>, with the behavior of individual methods adjusted where that cluster differs</li>
+<li>serve AWS Redshift clusters through <a href="https://rpostgres.r-dbi.org/reference/Redshift.html"><code>Redshift()</code></a>, with the behavior of individual methods adjusted where that cluster differs</li>
 </ul>
 <p>It is explicitly not trying to:</p>
 <ul>
@@ -93,7 +93,7 @@
 <span><span class="co"># Or the development version from GitHub:</span></span>
 <span><span class="co"># install.packages("pak")</span></span>
 <span><span class="fu">pak</span><span class="fu">::</span><span class="fu"><a href="https://pak.r-lib.org/reference/pak.html" class="external-link">pak</a></span><span class="op">(</span><span class="st">"r-dbi/RPostgres"</span><span class="op">)</span></span></code></pre></div>
-<p>Discussions associated with DBI and related database packages take place on <a href="https://stat.ethz.ch/mailman/listinfo/r-sig-db" class="external-link">R-SIG-DB</a>. The website <a href="https://db.rstudio.com/" class="external-link">Databases using R</a> describes the tools and best practices in this ecosystem.</p>
+<p>The website <a href="https://solutions.posit.co/connections/db/" class="external-link">Databases using R</a> describes the tools and best practices in this ecosystem.</p>
 </div>
 <div class="section level2">
 <h2 id="basic-usage">Basic usage<a class="anchor" aria-label="anchor" href="#basic-usage"></a>

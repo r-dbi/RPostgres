@@ -5,7 +5,7 @@
 Changes since v1.5.0:
 <https://github.com/r-dbi/RPostgres/compare/v1.5.0...main>
 
-## RPostgres 1.5.0 (2026-11-30)
+## RPostgres 1.5.0 (2026-12-01)
 
 ### Breaking changes
 
@@ -84,6 +84,8 @@ Changes since v1.5.0:
   ([@toppyy](https://github.com/toppyy),
   [\#539](https://github.com/r-dbi/RPostgres/issues/539),
   [\#676](https://github.com/r-dbi/RPostgres/issues/676)).
+
+- RPostgres requires DBI 1.4.0 or later.
 
 ### Bug fixes
 
@@ -333,7 +335,7 @@ Changes since v1.5.0:
 - [`dbWriteTable()`](https://dbi.r-dbi.org/reference/dbWriteTable.html)
   uses savepoints for its transactions, even if an external transaction
   is open. This does not affect Redshift, because savepoints are not
-  supproted there
+  supported there
   ([\#342](https://github.com/r-dbi/RPostgres/issues/342)).
 - With `dbConnect(check_interrupts = TRUE)`, interrupting a query now
   gives a dedicated error message. Very short-running queries no longer

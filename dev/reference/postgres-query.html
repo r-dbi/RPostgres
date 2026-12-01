@@ -77,7 +77,7 @@ fetches and clears for you.</p>
 
 
 <dt id="arg-params">params<a class="anchor" aria-label="anchor" href="#arg-params"></a></dt>
-<dd><p>A list of query parameters to be substituted into a parameterised query.
+<dd><p>A list of query parameters to be substituted into a parameterized query.
 Query parameters are sent as strings, and the correct type is imputed by PostgreSQL.
 If this fails, you can manually cast the parameter with e.g. <code>"$1::bigint"</code>.
 Parameters are matched to the placeholders <code>$1</code>, <code>$2</code>, ... by position,
@@ -97,10 +97,9 @@ If less than zero returns all rows.</p></dd>
 <dt id="arg-row-names">row.names<a class="anchor" aria-label="anchor" href="#arg-row-names"></a></dt>
 <dd><p>Either <code>TRUE</code>, <code>FALSE</code>, <code>NA</code> or a string.</p>
 <p>If <code>TRUE</code>, always translate row names to a column called "row_names".
-If <code>FALSE</code>, never translate row names. If <code>NA</code>, translate
-rownames only if they're a character vector.</p>
-<p>A string is equivalent to <code>TRUE</code>, but allows you to override the
-default name.</p>
+If <code>FALSE</code>, never translate row names.
+If <code>NA</code>, translate rownames only if they're a character vector.</p>
+<p>A string is equivalent to <code>TRUE</code>, but allows you to override the default name.</p>
 <p>For backward compatibility, <code>NULL</code> is equivalent to <code>FALSE</code>.</p></dd>
 
 
@@ -117,6 +116,14 @@ default name.</p>
 This allows to pass multiple statements and turns off the ability to pass parameters.</p></dd>
 
 </dl></div>
+    <div class="section level2">
+    <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
+    <p><code><a href="https://dbi.r-dbi.org/reference/dbBind.html" class="external-link">dbBind()</a></code> returns the result object, invisibly.
+<code><a href="https://dbi.r-dbi.org/reference/dbClearResult.html" class="external-link">dbClearResult()</a></code> returns <code>TRUE</code>, invisibly.
+<code><a href="https://dbi.r-dbi.org/reference/dbFetch.html" class="external-link">dbFetch()</a></code> returns a data frame with the rows fetched.
+<code><a href="https://dbi.r-dbi.org/reference/dbHasCompleted.html" class="external-link">dbHasCompleted()</a></code> returns a scalar logical.
+<code><a href="https://dbi.r-dbi.org/reference/dbSendQuery.html" class="external-link">dbSendQuery()</a></code> returns a result object of class <a href="PqResult-class.html">PqResult</a>.</p>
+    </div>
     <div class="section level2">
     <h2 id="multiple-queries-and-statements">Multiple queries and statements<a class="anchor" aria-label="anchor" href="#multiple-queries-and-statements"></a></h2>
 

@@ -65,6 +65,13 @@ making it suitable for use in tests.</p>
 <dd><p>Additional arguments passed on to <code><a href="https://dbi.r-dbi.org/reference/dbConnect.html" class="external-link">dbConnect()</a></code></p></dd>
 
 </dl></div>
+    <div class="section level2">
+    <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
+    <p><code>postgresHasDefault()</code> returns <code>TRUE</code> if a connection to the default database succeeds,
+and <code>FALSE</code> otherwise.
+<code>postgresDefault()</code> returns a connection object of class <a href="PqConnection-class.html">PqConnection</a>,
+and signals a testthat skip condition if the connection fails.</p>
+    </div>
 
     <div class="section level2">
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>

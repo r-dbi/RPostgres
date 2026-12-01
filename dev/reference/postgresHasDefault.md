@@ -24,6 +24,14 @@ postgresDefault(...)
   Additional arguments passed on to
   [`dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html)
 
+## Value
+
+`postgresHasDefault()` returns `TRUE` if a connection to the default
+database succeeds, and `FALSE` otherwise. `postgresDefault()` returns a
+connection object of class
+[PqConnection](https://rpostgres.r-dbi.org/dev/reference/PqConnection-class.md),
+and signals a testthat skip condition if the connection fails.
+
 ## Examples
 
 ``` r

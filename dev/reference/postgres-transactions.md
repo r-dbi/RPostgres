@@ -35,7 +35,7 @@ dbRollback(conn, ..., name = NULL)
 - name:
 
   If provided, uses the `SAVEPOINT` SQL syntax to establish, remove
-  (commit) or undo a ßsavepoint.
+  (commit) or undo a savepoint.
 
 ## Value
 

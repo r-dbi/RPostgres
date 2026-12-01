@@ -109,6 +109,15 @@ dbDisconnect(conn, ...)
 
   Connection to disconnect.
 
+## Value
+
+`Postgres()` returns a driver object of class `PqDriver`.
+[`dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html) returns
+a connection object of class
+[PqConnection](https://rpostgres.r-dbi.org/dev/reference/PqConnection-class.md).
+[`dbDisconnect()`](https://dbi.r-dbi.org/reference/dbDisconnect.html)
+returns `TRUE`, invisibly.
+
 ## Default host
 
 If neither the `host` argument, the `PGHOST` environment variable, nor a

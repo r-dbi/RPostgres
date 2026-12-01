@@ -41,7 +41,7 @@
 <p>Changes since v1.5.0: <a href="https://github.com/r-dbi/RPostgres/compare/v1.5.0...main" class="external-link uri">https://github.com/r-dbi/RPostgres/compare/v1.5.0...main</a></p>
 </div>
     <div class="section level2">
-<h2 class="pkg-version" data-toc-text="1.5.0" id="rpostgres-150-2026-11-30">RPostgres 1.5.0 (2026-11-30)<a class="anchor" aria-label="anchor" href="#rpostgres-150-2026-11-30"></a></h2>
+<h2 class="pkg-version" data-toc-text="1.5.0" id="rpostgres-150-2026-12-01">RPostgres 1.5.0 (2026-12-01)<a class="anchor" aria-label="anchor" href="#rpostgres-150-2026-12-01"></a></h2>
 <div class="section level3">
 <h3 id="breaking-changes-1-5-0">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-1-5-0"></a></h3>
 <ul><li>
@@ -71,6 +71,7 @@
 <span><span class="fu"><a href="https://dbi.r-dbi.org/reference/dbGetQueryArrow.html" class="external-link">dbGetQueryArrow</a></span><span class="op">(</span><span class="va">con</span>, <span class="st">"SELECT $1::int AS x, $2::text AS y"</span>, params <span class="op">=</span> <span class="va">params</span><span class="op">)</span></span></code></pre></div>
 </li>
 <li><p>Prepared queries take their column names and types from the executed statement instead of enforcing those reported by the prepare step, also for empty results, for compatibility with pg_duckdb (<a href="https://github.com/toppyy" class="external-link">@toppyy</a>, <a href="https://github.com/r-dbi/RPostgres/issues/539" class="external-link">#539</a>, <a href="https://github.com/r-dbi/RPostgres/issues/676" class="external-link">#676</a>).</p></li>
+<li><p>RPostgres requires DBI 1.4.0 or later.</p></li>
 </ul></div>
 <div class="section level3">
 <h3 id="bug-fixes-1-5-0">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-1-5-0"></a></h3>
@@ -222,7 +223,7 @@
 <div class="section level3">
 <h3 id="features-1-4-2">Features<a class="anchor" aria-label="anchor" href="#features-1-4-2"></a></h3>
 <ul><li>
-<code><a href="https://dbi.r-dbi.org/reference/dbWriteTable.html" class="external-link">dbWriteTable()</a></code> uses savepoints for its transactions, even if an external transaction is open. This does not affect Redshift, because savepoints are not supproted there (<a href="https://github.com/r-dbi/RPostgres/issues/342" class="external-link">#342</a>).</li>
+<code><a href="https://dbi.r-dbi.org/reference/dbWriteTable.html" class="external-link">dbWriteTable()</a></code> uses savepoints for its transactions, even if an external transaction is open. This does not affect Redshift, because savepoints are not supported there (<a href="https://github.com/r-dbi/RPostgres/issues/342" class="external-link">#342</a>).</li>
 <li>With <code>dbConnect(check_interrupts = TRUE)</code>, interrupting a query now gives a dedicated error message. Very short-running queries no longer take one second to complete (<a href="https://github.com/r-dbi/RPostgres/issues/344" class="external-link">#344</a>).</li>
 </ul></div>
 <div class="section level3">

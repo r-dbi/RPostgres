@@ -21,3 +21,8 @@ dbDataType(dbObj, obj, ...)
 - obj:
 
   Object to convert
+
+## Value
+
+A character vector of SQL data types, named by column if `obj` is a data
+frame.

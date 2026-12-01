@@ -89,3 +89,10 @@ dbConnect(
   Sets the timezone for the connection. The default is `"UTC"`. If
   `NULL` then no timezone is set, which defaults to the server's time
   zone.
+
+## Value
+
+`Redshift()` returns a driver object of class `RedshiftDriver`.
+[`dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html) returns
+a connection object of class `RedshiftConnection`, which inherits from
+[PqConnection](https://rpostgres.r-dbi.org/dev/reference/PqConnection-class.md).

@@ -1,10 +1,10 @@
 # RPostgres
 
-RPostgres is an DBI-compliant interface to the postgres database. It’s a
+RPostgres is a DBI-compliant interface to the postgres database. It’s a
 ground-up rewrite using C++ and [cpp11](https://github.com/r-lib/cpp11).
 Compared to RPostgreSQL, it:
 
-- Has full support for parameterised queries via
+- Has full support for parameterized queries via
   [`dbSendQuery()`](https://dbi.r-dbi.org/reference/dbSendQuery.html),
   and [`dbBind()`](https://dbi.r-dbi.org/reference/dbBind.html).
 
@@ -25,7 +25,7 @@ RPostgres aims to:
   specification](https://dbi.r-dbi.org/articles/spec.html) for
   PostgreSQL, and to keep proving it by running the `DBItest` suite as
   part of its own tests
-- support parameterised queries through
+- support parameterized queries through
   [`dbSendQuery()`](https://dbi.r-dbi.org/reference/dbSendQuery.html)
   and [`dbBind()`](https://dbi.r-dbi.org/reference/dbBind.html), so that
   values never have to be pasted into the SQL string
@@ -36,11 +36,11 @@ RPostgres aims to:
   time zone
 - reach the PostgreSQL features that DBI has no generic for, such as
   `LISTEN`/`NOTIFY` through
-  [`postgresWaitForNotify()`](https://rpostgres.r-dbi.org/dev/reference/postgresWaitForNotify.md)
+  [`postgresWaitForNotify()`](https://rpostgres.r-dbi.org/reference/postgresWaitForNotify.html)
   and large objects through
-  [`postgresImportLargeObject()`](https://rpostgres.r-dbi.org/dev/reference/postgresImportLargeObject.md)
+  [`postgresImportLargeObject()`](https://rpostgres.r-dbi.org/reference/postgresImportLargeObject.html)
 - serve AWS Redshift clusters through
-  [`Redshift()`](https://rpostgres.r-dbi.org/dev/reference/Redshift.md),
+  [`Redshift()`](https://rpostgres.r-dbi.org/reference/Redshift.html),
   with the behavior of individual methods adjusted where that cluster
   differs
 
@@ -68,10 +68,9 @@ install.packages("RPostgres")
 pak::pak("r-dbi/RPostgres")
 ```
 
-Discussions associated with DBI and related database packages take place
-on [R-SIG-DB](https://stat.ethz.ch/mailman/listinfo/r-sig-db). The
-website [Databases using R](https://db.rstudio.com/) describes the tools
-and best practices in this ecosystem.
+The website [Databases using
+R](https://solutions.posit.co/connections/db/) describes the tools and
+best practices in this ecosystem.
 
 ## Basic usage
 
