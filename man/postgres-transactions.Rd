@@ -22,7 +22,7 @@
 
 \item{...}{Unused, for extensibility.}
 
-\item{name}{If provided, uses the \code{SAVEPOINT} SQL syntax to establish, remove (commit) or undo a ßsavepoint.}
+\item{name}{If provided, uses the \code{SAVEPOINT} SQL syntax to establish, remove (commit) or undo a savepoint.}
 }
 \value{
 A boolean, indicating success or failure.

@@ -17,6 +17,10 @@
 
 \item{obj}{Object to convert}
 }
+\value{
+A character vector of SQL data types,
+named by column if \code{obj} is a data frame.
+}
 \description{
 Determine database type for R vector.
 }

@@ -2,7 +2,7 @@
 
 Changes since v1.5.0: <https://github.com/r-dbi/RPostgres/compare/v1.5.0...main>
 
-# RPostgres 1.5.0 (2026-11-30)
+# RPostgres 1.5.0 (2026-12-01)
 
 ## Breaking changes
 
@@ -44,6 +44,8 @@ Changes since v1.5.0: <https://github.com/r-dbi/RPostgres/compare/v1.5.0...main>
   ```
 
 - Prepared queries take their column names and types from the executed statement instead of enforcing those reported by the prepare step, also for empty results, for compatibility with pg_duckdb (@toppyy, #539, #676).
+
+- RPostgres requires DBI 1.4.0 or later.
 
 ## Bug fixes
 
@@ -204,7 +206,7 @@ Changes since v1.5.0: <https://github.com/r-dbi/RPostgres/compare/v1.5.0...main>
 
 ## Features
 
-- `dbWriteTable()` uses savepoints for its transactions, even if an external transaction is open. This does not affect Redshift, because savepoints are not supproted there (#342).
+- `dbWriteTable()` uses savepoints for its transactions, even if an external transaction is open. This does not affect Redshift, because savepoints are not supported there (#342).
 - With `dbConnect(check_interrupts = TRUE)`, interrupting a query now gives a dedicated error message. Very short-running queries no longer take one second to complete (#344).
 
 ## Bug fixes

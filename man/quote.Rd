@@ -44,6 +44,11 @@
 
 \item{...}{Other arguments needed for compatibility with generic (currently ignored).}
 }
+\value{
+\code{dbQuoteIdentifier()}, \code{dbQuoteLiteral()} and \code{dbQuoteString()} return an \link[DBI:SQL]{SQL} object
+with the quoted values.
+\code{dbUnquoteIdentifier()} returns a list of \link{Id} objects.
+}
 \description{
 If an object of class \link{Id} is used for \code{dbQuoteIdentifier()}, it needs at most one \code{table} component and at most one \code{schema} component.
 }

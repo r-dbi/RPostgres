@@ -63,6 +63,10 @@
 #' e.g. `options = "-c search_path=my_schema,public"`.
 #' See the "Schemas, catalogs, tablespaces" section in [postgres-tables] for details and an example.
 #'
+#' @return `Postgres()` returns a driver object of class `PqDriver`.
+#'   `dbConnect()` returns a connection object of class [PqConnection-class].
+#'   `dbDisconnect()` returns `TRUE`, invisibly.
+#'
 #' @rdname Postgres
 #' @examplesIf postgresHasDefault()
 #' library(DBI)

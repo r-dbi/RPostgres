@@ -8,6 +8,9 @@ NULL
 #' @param conn A [PqConnection-class] created by `dbConnect()`
 #' @param x A character vector to be quoted.
 #' @param ... Other arguments needed for compatibility with generic (currently ignored).
+#' @return `dbQuoteIdentifier()`, `dbQuoteLiteral()` and `dbQuoteString()` return an [SQL] object
+#'   with the quoted values.
+#'   `dbUnquoteIdentifier()` returns a list of [Id] objects.
 #' @examplesIf postgresHasDefault()
 #' library(DBI)
 #' con <- dbConnect(RPostgres::Postgres())

@@ -29,7 +29,7 @@
 \arguments{
 \item{res}{Code a \link[=PqResult-class]{PqResult} produced by \code{\link[DBI:dbSendQuery]{DBI::dbSendQuery()}}.}
 
-\item{params}{A list of query parameters to be substituted into a parameterised query.
+\item{params}{A list of query parameters to be substituted into a parameterized query.
 Query parameters are sent as strings, and the correct type is imputed by PostgreSQL.
 If this fails, you can manually cast the parameter with e.g. \code{"$1::bigint"}.
 Parameters are matched to the placeholders \verb{$1}, \verb{$2}, ... by position,
@@ -44,11 +44,10 @@ If less than zero returns all rows.}
 \item{row.names}{Either \code{TRUE}, \code{FALSE}, \code{NA} or a string.
 
 If \code{TRUE}, always translate row names to a column called "row_names".
-If \code{FALSE}, never translate row names. If \code{NA}, translate
-rownames only if they're a character vector.
+If \code{FALSE}, never translate row names.
+If \code{NA}, translate rownames only if they're a character vector.
 
-A string is equivalent to \code{TRUE}, but allows you to override the
-default name.
+A string is equivalent to \code{TRUE}, but allows you to override the default name.
 
 For backward compatibility, \code{NULL} is equivalent to \code{FALSE}.}
 
@@ -58,6 +57,13 @@ For backward compatibility, \code{NULL} is equivalent to \code{FALSE}.}
 
 \item{immediate}{If \code{TRUE}, uses the \code{PGsendQuery()} API instead of \code{PGprepare()}.
 This allows to pass multiple statements and turns off the ability to pass parameters.}
+}
+\value{
+\code{dbBind()} returns the result object, invisibly.
+\code{dbClearResult()} returns \code{TRUE}, invisibly.
+\code{dbFetch()} returns a data frame with the rows fetched.
+\code{dbHasCompleted()} returns a scalar logical.
+\code{dbSendQuery()} returns a result object of class \link[=PqResult-class]{PqResult}.
 }
 \description{
 To retrieve results a chunk at a time, use \code{dbSendQuery()},

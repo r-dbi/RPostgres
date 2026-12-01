@@ -12,11 +12,11 @@
 [![CRAN status](https://www.r-pkg.org/badges/version/RPostgres)](https://CRAN.R-project.org/package=RPostgres)
 <!-- badges: end -->
 
-RPostgres is an DBI-compliant interface to the postgres database.
+RPostgres is a DBI-compliant interface to the postgres database.
 It's a ground-up rewrite using C++ and [cpp11](https://github.com/r-lib/cpp11).
 Compared to RPostgreSQL, it:
 
-- Has full support for parameterised queries via `dbSendQuery()`, and `dbBind()`.
+- Has full support for parameterized queries via `dbSendQuery()`, and `dbBind()`.
 
 - Automatically cleans up open connections and result sets, ensuring that you don't need to worry about leaking connections or memory.
 
@@ -32,7 +32,7 @@ RPostgres aims to:
 
 - implement the [DBI specification](https://dbi.r-dbi.org/articles/spec.html) for PostgreSQL,
   and to keep proving it by running the `DBItest` suite as part of its own tests
-- support parameterised queries through `dbSendQuery()` and `dbBind()`,
+- support parameterized queries through `dbSendQuery()` and `dbBind()`,
   so that values never have to be pasted into the SQL string
 - map PostgreSQL types to the R types that fit them best:
   64-bit integers as [`bit64::integer64`](https://bit64.r-lib.org/reference/bit64-package.html) by default, `bytea` via `blob`, and date-time columns with an explicit time zone
@@ -62,8 +62,7 @@ install.packages("RPostgres")
 pak::pak("r-dbi/RPostgres")
 ```
 
-Discussions associated with DBI and related database packages take place on [R-SIG-DB](https://stat.ethz.ch/mailman/listinfo/r-sig-db).
-The website [Databases using R](https://db.rstudio.com/) describes the tools and best practices in this ecosystem.
+The website [Databases using R](https://solutions.posit.co/connections/db/) describes the tools and best practices in this ecosystem.
 
 ## Basic usage
 

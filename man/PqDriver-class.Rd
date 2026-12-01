@@ -14,6 +14,10 @@
 
 \S4method{dbUnloadDriver}{PqDriver}(drv, ...)
 }
+\value{
+\code{dbGetInfo()} returns a named list with the versions of the driver and of the libpq client library.
+\code{dbUnloadDriver()} returns \code{NULL}.
+}
 \description{
 PqDriver and methods.
 }

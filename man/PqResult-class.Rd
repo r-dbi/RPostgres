@@ -31,6 +31,13 @@
 
 \S4method{dbIsValid}{PqResult}(dbObj, ...)
 }
+\value{
+\code{dbColumnInfo()} returns a data frame with one row per column of the result,
+with the column's \code{name} and \code{type} among its columns.
+\code{dbGetRowCount()} and \code{dbGetRowsAffected()} return a scalar number.
+\code{dbGetStatement()} returns the SQL query as a string.
+\code{dbIsValid()} returns a scalar logical.
+}
 \description{
 PostgreSQL results.
 }
