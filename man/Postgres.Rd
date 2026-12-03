@@ -40,7 +40,11 @@ it will not be parsed as a connection string
 (internally, \code{expand_dbname} is set to \code{false} in the call to \href{https://www.postgresql.org/docs/current/libpq-connect.html}{\code{PQconnectdbParams()}}).}
 
 \item{host, port}{Host and port.
-If \code{NULL}, will be retrieved from \code{PGHOST} and \code{PGPORT} env vars.}
+If \code{NULL}, will be retrieved from \code{PGHOST} and \code{PGPORT} env vars,
+or left to the defaults libpq was built with.
+\code{dbConnect()} makes a single attempt with exactly these parameters;
+\code{\link[=postgresDefault]{postgresDefault()}} and \code{\link[=postgresHasDefault]{postgresHasDefault()}}, meant for examples and tests,
+also look for a local server in other places.}
 
 \item{user, password}{User name and password.
 If \code{NULL}, will be retrieved from \code{PGUSER} and \code{PGPASSWORD} envvars, or from the appropriate line in \verb{~/.pgpass}.

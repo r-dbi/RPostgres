@@ -1,7 +1,8 @@
 if (rlang::is_installed("DBItest")) {
   DBItest::make_context(
     Postgres(),
-    NULL,
+    # The host postgresDefault() found, if it needed a fallback
+    postgres_default_args(),
     name = "RPostgres",
 
     # Redshift:
