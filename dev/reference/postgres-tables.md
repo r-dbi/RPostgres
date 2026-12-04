@@ -270,7 +270,7 @@ dbWriteTable(con, table, iris[1:3, ])
 # List the tables in the schema, or check for one
 dbListObjects(con, Id(schema = schema))
 #>                                          table is_prefix
-#> 1 <Id> "rpostgres_example_518c11f98127"."iris"     FALSE
+#> 1 <Id> "rpostgres_example_534843a24b8d"."iris"     FALSE
 dbExistsTable(con, table)
 #> [1] TRUE
 
