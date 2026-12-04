@@ -113,8 +113,10 @@ sql_data_copy <- function(value, conn, row.names = FALSE) {
         function(x) {
           if (is.null(x)) {
             NA_character_
-          } else {
+          } else if (is.raw(x)) {
             paste0("\\x", paste(format(x), collapse = ""))
+          } else {
+            stopc("Lists must contain raw vectors or NULL")
           }
         },
         character(1)
