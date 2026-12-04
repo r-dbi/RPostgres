@@ -1,3 +1,7 @@
+# RPostgres (development version)
+
+Changes since v1.5.0: <https://github.com/r-dbi/RPostgres/compare/v1.5.0...main>
+
 # RPostgres 1.5.0 (2026-12-04)
 
 ## Breaking changes

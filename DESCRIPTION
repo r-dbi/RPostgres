@@ -1,6 +1,6 @@
 Package: RPostgres
 Title: C++ Interface to PostgreSQL
-Version: 1.5.0
+Version: 1.5.0.9000
 Date: 2026-12-04
 Authors@R: c(
     person("Hadley", "Wickham", role = "aut"),
