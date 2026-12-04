@@ -1,4 +1,6 @@
 test_that("multiplication works", {
+  skip_if_not(postgresHasDefault())
+
   con <- tryCatch(
     {
       dbConnect(Redshift())
