@@ -27,8 +27,9 @@ making it suitable for use in tests.
 }
 \details{
 Outside an interactive session, as in \verb{R CMD check}, tests and knitr,
-a failed connection is remembered for the rest of the R session,
-and later calls with the same arguments and the same \verb{PG*} environment variables
+a failed connection is remembered for 60 seconds,
+and later calls within that time with the same arguments
+and the same \verb{PG*} environment variables
 fail at once with the same error instead of trying to connect again.
 Once a call without arguments has failed, so do calls whose arguments
 cannot make the connection succeed:
@@ -38,7 +39,7 @@ and tests, examples and vignettes call these functions many times.
 A successful connection is never remembered,
 and nothing is remembered when the environment variable
 \code{RPOSTGRES_REQUIRE_SERVER} is \code{"true"}.
-To try again after starting a server in the same session,
+To try again at once after starting a server,
 call \code{\link[DBI:dbConnect]{dbConnect()}} directly.
 }
 \examples{

@@ -51,6 +51,8 @@
 
 - Windows builds with Rtools use the vendored Boost headers (#656).
 
+- `postgresHasDefault()` and `postgresDefault()` remember a failed connection for 60 seconds outside an interactive session, unless `RPOSTGRES_REQUIRE_SERVER` is `"true"`, so that checks without a server no longer try to connect for every test, example and vignette chunk, which made the checks on Windows very slow (#691).
+
 ## Documentation
 
 - Explain the default socket directory of `dbConnect()` and how to override it with `host` or `PGHOST` (#673).

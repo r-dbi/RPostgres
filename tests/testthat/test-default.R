@@ -75,3 +75,30 @@ test_that("a failure keeps its time", {
   cache <- get("default_failures", envir = asNamespace("RPostgres"))
   expect_s3_class(cache$entries[[1]]$time, "POSIXct")
 })
+
+test_that("a failure expires after 60 seconds", {
+  local_default_cache()
+  attempts <- local_failing_connect()
+  cache <- get("default_failures", envir = asNamespace("RPostgres"))
+
+  expect_error(connect_default(), "connection refused")
+  cache$entries[[1]]$time <- Sys.time() - 59
+  expect_error(connect_default(), "connection refused")
+  expect_length(attempts(), 1)
+
+  cache$entries[[1]]$time <- Sys.time() - 61
+  expect_error(connect_default(), "connection refused")
+  expect_length(attempts(), 2)
+  expect_length(cache$entries, 1)
+})
+
+test_that("an expired plain failure no longer stops neutral arguments", {
+  local_default_cache()
+  attempts <- local_failing_connect()
+  cache <- get("default_failures", envir = asNamespace("RPostgres"))
+
+  expect_error(connect_default(), "connection refused")
+  cache$entries[[1]]$time <- Sys.time() - 61
+  expect_error(connect_default(bigint = "integer"), "connection refused")
+  expect_equal(attempts(), list(list(), list(bigint = "integer"), list()))
+})

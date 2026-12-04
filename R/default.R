@@ -4,8 +4,9 @@
 #' This function checks if that database is available, and if not, displays an informative message.
 #'
 #' Outside an interactive session, as in `R CMD check`, tests and knitr,
-#' a failed connection is remembered for the rest of the R session,
-#' and later calls with the same arguments and the same `PG*` environment variables
+#' a failed connection is remembered for 60 seconds,
+#' and later calls within that time with the same arguments
+#' and the same `PG*` environment variables
 #' fail at once with the same error instead of trying to connect again.
 #' Once a call without arguments has failed, so do calls whose arguments
 #' cannot make the connection succeed:
@@ -15,7 +16,7 @@
 #' A successful connection is never remembered,
 #' and nothing is remembered when the environment variable
 #' `RPOSTGRES_REQUIRE_SERVER` is `"true"`.
-#' To try again after starting a server in the same session,
+#' To try again at once after starting a server,
 #' call [dbConnect()] directly.
 #'
 #' @return `postgresHasDefault()` returns `TRUE` if a connection to the default database succeeds,
@@ -132,8 +133,22 @@ default_remember_failure <- function(key, error) {
   )
 }
 
-# Returns the error of an earlier failed attempt with this key, or NULL.
-default_failure <- function(key) {
+# How long a failed attempt is remembered, in seconds.
+default_failure_expiry <- 60
+
+# Returns the error of an earlier failed attempt with this key
+# that has not expired yet, or NULL.
+# Drops expired entries.
+default_failure <- function(key, now = Sys.time()) {
+  age <- vapply(
+    default_failures$entries,
+    function(entry) as.numeric(difftime(now, entry$time, units = "secs")),
+    numeric(1)
+  )
+  default_failures$entries <- default_failures$entries[
+    age < default_failure_expiry
+  ]
+
   for (entry in default_failures$entries) {
     if (identical(entry$key, key)) {
       return(entry$error)
