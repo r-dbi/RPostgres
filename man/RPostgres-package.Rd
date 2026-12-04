@@ -32,6 +32,7 @@ Other contributors:
   \item RStudio [copyright holder]
   \item R Consortium [funder]
   \item Tomoaki Nishiyama (Code for encoding vectors into strings derived from RPostgreSQL) [contributor]
+  \item Apache Software Foundation (for the included nanoarrow sources) [copyright holder]
 }
 
 }

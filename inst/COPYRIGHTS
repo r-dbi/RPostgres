@@ -1,0 +1,26 @@
+RPostgres bundles third-party source code.
+Its terms, as far as they are evident from the sources, are:
+
+src/vendor/nanoarrow/ (nanoarrow 0.9.0, nanoarrow.c, nanoarrow.h, nanoarrow.hpp)
+  Copyright: The Apache Software Foundation
+  License: Apache License, Version 2.0
+  The license text is installed as licenses/nanoarrow-LICENSE.txt, and the NOTICE of the project as licenses/nanoarrow-NOTICE.txt:
+
+    Apache Arrow nanoarrow
+    Copyright 2023 The Apache Software Foundation
+
+    This product includes software developed at
+    The Apache Software Foundation (http://www.apache.org/).
+
+  nanoarrow.h was changed by RPostgres: the line defining NANOARROW_NAMESPACE reads RPostgres instead of RPkg.
+  See src/vendor/nanoarrow/README.md in the source package.
+
+src/vendor/boost/ (a subset of the Boost C++ libraries)
+  Copyright: the individual Boost authors, named in each file.
+  License: Boost Software License, Version 1.0, as stated in the file headers.
+  A header-only library: the license does not require a notice for object code.
+
+src/vendor/boost/intrusive/detail/function_detector.hpp
+  Besides the Boost license, the header carries a notice of its own:
+  "Copyright 2007 Alexandre Courpron. Permission to use, copy, modify, redistribute and sell this software,
+  provided that this copyright notice appears on all copies of the software."
