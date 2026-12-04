@@ -6,13 +6,15 @@
 #' Outside an interactive session, as in `R CMD check`, tests and knitr,
 #' a failed connection is remembered for the rest of the R session,
 #' and later calls with the same arguments and the same `PG*` environment variables
-#' fail at once instead of trying to connect again.
+#' fail at once with the same error instead of trying to connect again.
 #' Once a call without arguments has failed, so do calls whose arguments
 #' cannot make the connection succeed:
 #' `bigint`, `check_interrupts`, `timezone`, `timezone_out` and `application_name`.
 #' Without a server, each attempt can take seconds on some platforms,
 #' and tests, examples and vignettes call these functions many times.
-#' A successful connection is never remembered.
+#' A successful connection is never remembered,
+#' and nothing is remembered when the environment variable
+#' `RPOSTGRES_REQUIRE_SERVER` is `"true"`.
 #' To try again after starting a server in the same session,
 #' call [dbConnect()] directly.
 #'
@@ -66,17 +68,18 @@ postgresDefault <- function(...) {
 }
 
 # Failed attempts to connect to the default database in this session,
-# each as the key that default_key() returns.
+# each as a list of the key that default_key() returns, the error,
+# and the time of the failure.
 default_failures <- new.env(parent = emptyenv())
-default_failures$keys <- list()
+default_failures$entries <- list()
 
 # Connects to the default database,
-# or fails at once where the same attempt failed before in a non-interactive session.
-# A refused connection to localhost takes about two seconds per address on Windows,
+# or fails at once with the earlier error where the same attempt failed before.
+# A refused connection to localhost takes about four seconds on Windows,
 # and the tests, examples and vignettes probe the default database about a hundred times.
 connect_default <- function(...) {
-  if (rlang::is_interactive()) {
-    return(dbConnect(Postgres(), ...))
+  if (!default_cache_active()) {
+    return(default_connect(...))
   }
 
   key <- default_key(...)
@@ -84,23 +87,24 @@ connect_default <- function(...) {
   arg_names <- names(key$args)
   neutral <- length(arg_names) == length(key$args) &&
     all(arg_names %in% default_neutral_args)
-  if (default_failed(key) || (neutral && default_failed(plain))) {
-    stop(
-      "Connecting to the default database failed earlier in this session.",
-      call. = FALSE
-    )
+  failure <- default_failure(key)
+  if (is.null(failure) && neutral) {
+    failure <- default_failure(plain)
+  }
+  if (!is.null(failure)) {
+    stop(failure)
   }
 
   tryCatch(
-    dbConnect(Postgres(), ...),
+    default_connect(...),
     error = function(e) {
-      default_remember_failure(key)
+      default_remember_failure(key, e)
       # Finds out whether the default database is out of reach,
       # so that the next calls with neutral arguments fail at once.
       if (neutral && !identical(key, plain)) {
         tryCatch(
-          dbDisconnect(dbConnect(Postgres())),
-          error = function(e) default_remember_failure(plain)
+          dbDisconnect(default_connect()),
+          error = function(e) default_remember_failure(plain, e)
         )
       }
       stop(e)
@@ -108,17 +112,34 @@ connect_default <- function(...) {
   )
 }
 
-default_remember_failure <- function(key) {
-  default_failures$keys <- c(default_failures$keys, list(key))
+default_connect <- function(...) {
+  dbConnect(Postgres(), ...)
 }
 
-default_failed <- function(key) {
-  for (failed in default_failures$keys) {
-    if (identical(failed, key)) {
-      return(TRUE)
+# Failures are remembered outside interactive sessions,
+# where many attempts follow each other, as in tests, examples and vignettes.
+# CI sets RPOSTGRES_REQUIRE_SERVER, and there every attempt connects,
+# so that a server that starts late fails tests rather than skipping them.
+default_cache_active <- function() {
+  !identical(Sys.getenv("RPOSTGRES_REQUIRE_SERVER"), "true") &&
+    !rlang::is_interactive()
+}
+
+default_remember_failure <- function(key, error) {
+  default_failures$entries <- c(
+    default_failures$entries,
+    list(list(key = key, error = error, time = Sys.time()))
+  )
+}
+
+# Returns the error of an earlier failed attempt with this key, or NULL.
+default_failure <- function(key) {
+  for (entry in default_failures$entries) {
+    if (identical(entry$key, key)) {
+      return(entry$error)
     }
   }
-  FALSE
+  NULL
 }
 
 # Arguments of dbConnect() that act only once the connection is established,
