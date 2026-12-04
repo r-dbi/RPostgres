@@ -101,6 +101,15 @@ Changes since v1.5.0:
 - Windows builds with Rtools use the vendored Boost headers
   ([\#656](https://github.com/r-dbi/RPostgres/issues/656)).
 
+- [`postgresHasDefault()`](https://rpostgres.r-dbi.org/dev/reference/postgresHasDefault.md)
+  and
+  [`postgresDefault()`](https://rpostgres.r-dbi.org/dev/reference/postgresHasDefault.md)
+  remember a failed connection for 60 seconds outside an interactive
+  session, unless `RPOSTGRES_REQUIRE_SERVER` is `"true"`, so that checks
+  without a server no longer try to connect for every test, example and
+  vignette chunk, which made the checks on Windows very slow
+  ([\#691](https://github.com/r-dbi/RPostgres/issues/691)).
+
 ### Documentation
 
 - Explain the default socket directory of

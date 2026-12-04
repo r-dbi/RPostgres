@@ -72,6 +72,24 @@ and <code>FALSE</code> otherwise.
 <code>postgresDefault()</code> returns a connection object of class <a href="PqConnection-class.html">PqConnection</a>,
 and signals a testthat skip condition if the connection fails.</p>
     </div>
+    <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>Outside an interactive session, as in <code>R CMD check</code>, tests and knitr,
+a failed connection is remembered for 60 seconds,
+and later calls within that time with the same arguments
+and the same <code>PG*</code> environment variables
+fail at once with the same error instead of trying to connect again.
+Once a call without arguments has failed, so do calls whose arguments
+cannot make the connection succeed:
+<code>bigint</code>, <code>check_interrupts</code>, <code>timezone</code>, <code>timezone_out</code> and <code>application_name</code>.
+Without a server, each attempt can take seconds on some platforms,
+and tests, examples and vignettes call these functions many times.
+A successful connection is never remembered,
+and nothing is remembered when the environment variable
+<code>RPOSTGRES_REQUIRE_SERVER</code> is <code>"true"</code>.
+To try again at once after starting a server,
+call <code><a href="https://dbi.r-dbi.org/reference/dbConnect.html" class="external-link">dbConnect()</a></code> directly.</p>
+    </div>
 
     <div class="section level2">
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>

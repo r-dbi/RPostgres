@@ -32,6 +32,23 @@ connection object of class
 [PqConnection](https://rpostgres.r-dbi.org/dev/reference/PqConnection-class.md),
 and signals a testthat skip condition if the connection fails.
 
+## Details
+
+Outside an interactive session, as in `R CMD check`, tests and knitr, a
+failed connection is remembered for 60 seconds, and later calls within
+that time with the same arguments and the same `PG*` environment
+variables fail at once with the same error instead of trying to connect
+again. Once a call without arguments has failed, so do calls whose
+arguments cannot make the connection succeed: `bigint`,
+`check_interrupts`, `timezone`, `timezone_out` and `application_name`.
+Without a server, each attempt can take seconds on some platforms, and
+tests, examples and vignettes call these functions many times. A
+successful connection is never remembered, and nothing is remembered
+when the environment variable `RPOSTGRES_REQUIRE_SERVER` is `"true"`. To
+try again at once after starting a server, call
+[`dbConnect()`](https://dbi.r-dbi.org/reference/dbConnect.html)
+directly.
+
 ## Examples
 
 ``` r

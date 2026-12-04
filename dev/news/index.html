@@ -78,6 +78,7 @@
 <ul><li><p>Column names, file names and server messages are no longer interpreted as a printf format in errors and warnings (<a href="https://github.com/r-dbi/RPostgres/issues/665" class="external-link">#665</a>).</p></li>
 <li><p>Warnings raised while a result or connection is in use are signaled only after the C++ code is done with it, so a calling handler can no longer free the result or close the connection under it (<a href="https://github.com/r-dbi/RPostgres/issues/669" class="external-link">#669</a>).</p></li>
 <li><p>Windows builds with Rtools use the vendored Boost headers (<a href="https://github.com/r-dbi/RPostgres/issues/656" class="external-link">#656</a>).</p></li>
+<li><p><code><a href="../reference/postgresHasDefault.html">postgresHasDefault()</a></code> and <code><a href="../reference/postgresHasDefault.html">postgresDefault()</a></code> remember a failed connection for 60 seconds outside an interactive session, unless <code>RPOSTGRES_REQUIRE_SERVER</code> is <code>"true"</code>, so that checks without a server no longer try to connect for every test, example and vignette chunk, which made the checks on Windows very slow (<a href="https://github.com/r-dbi/RPostgres/issues/691" class="external-link">#691</a>).</p></li>
 </ul></div>
 <div class="section level3">
 <h3 id="documentation-1-5-0">Documentation<a class="anchor" aria-label="anchor" href="#documentation-1-5-0"></a></h3>
