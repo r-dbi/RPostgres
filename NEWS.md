@@ -1,3 +1,5 @@
+<!-- NEWS.md is maintained by https://fledge.cynkra.com, contributors should not edit this file -->
+
 # RPostgres (development version)
 
 Changes since v1.5.0: <https://github.com/r-dbi/RPostgres/compare/v1.5.0...main>
