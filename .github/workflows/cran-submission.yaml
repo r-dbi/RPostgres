@@ -17,7 +17,7 @@
 # 2. Cut: create the release branch `vX.Y-<name>` from the chosen commit of `main`,
 #    where `<name>` is one lowercase word that names the release,
 #    so that R-CMD-check.yaml checks pull requests against it.
-#    Remove fledge's marker line from the top of NEWS.md, and never run `fledge::bump_version()` afterwards.
+#    Keep fledge's marker line at the top of NEWS.md, and never run `fledge::bump_version()`.
 #    Set `Version: X.Y.Z` in DESCRIPTION by hand.
 #    Fold the development sections into one section headed `# RPostgres X.Y.Z`; one bullet per change,
 #    grouped as the tidyverse style guide does (https://style.tidyverse.org/news.html), breaking changes first.
