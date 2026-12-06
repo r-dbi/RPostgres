@@ -73,6 +73,38 @@ jobs:
     container:
       image: ${{ matrix.config.container }}
 
+    # A PostgreSQL server for the tests and examples, which connect to the default database
+    # through libpq's environment variables, see `postgresHasDefault()`.
+    # A stopgap for the checks of RPostgres (#678), to be aligned with cynkratemplate later.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    # `nosuggests` keeps the server out of reach, like CRAN's noSuggests check:
+    # with a server and only the hard dependencies on the library path, the
+    # `postgresWaitForNotify()` example fails on `library(callr)` and
+    # re-building the work-queue vignette hung for 40 minutes (#678).
+    env:
+      PGHOST: ${{ matrix.config.label != 'nosuggests' && 'postgres' || '' }}
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: password
+      PGDATABASE: postgres
+      # Unset for `nosuggests`, which has no server.
+      # Takes effect once the test gating from the resubmission branch `v1.5-reed` is on main:
+      # test-DBItest.R then fails instead of skipping DBItest when the server cannot be reached.
+      # Until then, DBItest runs whenever GITHUB_ACTIONS is true.
+      RPOSTGRES_REQUIRE_SERVER: ${{ matrix.config.label != 'nosuggests' && 'true' || '' }}
+
     steps:
       - uses: cynkra/cynkratemplate/.github/actions/rhub-check@main
         with:
@@ -92,6 +124,22 @@ jobs:
         config: ${{ fromJson(needs.setup.outputs.platforms) }}
 
     steps:
+      # A PostgreSQL server on the virtual machine, as in the `rcc` workflow's
+      # `custom/after-install` hook: 17 is the one version ankane/setup-postgres
+      # offers on every runner image. libpq's defaults, the runner's user and a
+      # database of that name, then reach it.
+      - uses: ankane/setup-postgres@v1
+        with:
+          postgres-version: 17
+
+      # RPOSTGRES_REQUIRE_SERVER takes effect once the test gating from `v1.5-reed` is on main,
+      # as in the container job above; until then, DBItest runs whenever GITHUB_ACTIONS is true.
+      - name: Create the default database
+        run: |
+          createdb "${USER:-${USERNAME}}"
+          echo "RPOSTGRES_REQUIRE_SERVER=true" >> "${GITHUB_ENV}"
+        shell: bash
+
       - uses: cynkra/cynkratemplate/.github/actions/rhub-check@main
         with:
           job-config: ${{ matrix.config.job-config }}
