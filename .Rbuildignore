@@ -30,6 +30,7 @@
 ^air\.toml$
 ^\.clang-format$
 ^\.ccache$
+^design$
 ^\.clang-format-ignore$
 ^index\.md$
 ^README\.Rmd$
