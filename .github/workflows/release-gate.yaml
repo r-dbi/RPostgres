@@ -4,7 +4,6 @@
 # Dispatch it by hand on the release branch after the date commit and the run of R-CMD-check.yaml on it,
 # and again after every change to it:
 # `gh workflow run release-gate.yaml --repo r-dbi/RPostgres --ref <branch>`.
-# Only on r-dbi/RPostgres: in a fork, the job is skipped.
 on:
   workflow_dispatch:
 
@@ -14,7 +13,6 @@ permissions: {}
 
 jobs:
   gate:
-    if: github.repository == 'r-dbi/RPostgres'
     uses: krlmlr/r-release-actions/.github/workflows/release-gate.yaml@main
     permissions:
       actions: read
