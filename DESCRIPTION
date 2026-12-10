@@ -10,11 +10,14 @@ Authors@R: c(
     person("RStudio", role = "cph"),
     person("R Consortium", role = "fnd"),
     person("Tomoaki", "Nishiyama", role = "ctb",
-           comment = "Code for encoding vectors into strings derived from RPostgreSQL")
+           comment = "Code for encoding vectors into strings derived from RPostgreSQL"),
+    person("Apache Software Foundation", role = "cph",
+           comment = "for the included nanoarrow sources")
   )
 Description: Fully DBI-compliant C++-backed interface to PostgreSQL
     <https://www.postgresql.org/>, an open-source relational database.
 License: MIT + file LICENSE
+Copyright: See file COPYRIGHTS.
 URL: https://rpostgres.r-dbi.org, https://github.com/r-dbi/RPostgres
 BugReports: https://github.com/r-dbi/RPostgres/issues
 Depends: 

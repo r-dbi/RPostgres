@@ -1,10 +1,25 @@
-PKG_CPPFLAGS=@cflags@ -Ivendor -DRCPP_DEFAULT_INCLUDE_CALL=false -DRCPP_USING_UTF8_ERROR_STRING -DBOOST_NO_AUTO_PTR
+PKG_CPPFLAGS=@cflags@ -Ivendor -DRCPP_DEFAULT_INCLUDE_CALL=false -DRCPP_USING_UTF8_ERROR_STRING -DBOOST_NO_AUTO_PTR -DNANOARROW_DLL=
 
 PKG_CXXFLAGS=$(CXX_VISIBILITY)
 
-PKG_LIBS=@libs@
+PKG_LIBS=vendor/nanoarrow/nanoarrow.o @libs@
 
 all: cleanup
 
 cleanup: $(SHLIB)
 	@rm -Rf ../.deps
+
+$(SHLIB): vendor/nanoarrow/nanoarrow.o
+
+# An explicit recipe, so the symbols stay hidden whatever PKG_CFLAGS holds.
+vendor/nanoarrow/nanoarrow.o: vendor/nanoarrow/nanoarrow.c vendor/nanoarrow/nanoarrow.h
+	$(CC) $(ALL_CPPFLAGS) $(ALL_CFLAGS) $(C_VISIBILITY) -DNANOARROW_DLL= -c vendor/nanoarrow/nanoarrow.c -o $@
+
+# R's --preclean runs 'make shlib-clean', which removes only $(OBJECTS),
+# so the vendored object, linked via PKG_LIBS, needs its own clean step.
+shlib-clean: nanoarrow-clean
+
+nanoarrow-clean:
+	@rm -f vendor/nanoarrow/nanoarrow.o
+
+.PHONY: nanoarrow-clean
